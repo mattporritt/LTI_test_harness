@@ -16,6 +16,13 @@ export const SETTINGS_SCOPE = 'https://purl.imsglobal.org/spec/lti-ts/scope/tool
 export const SETTINGS_TYPE = 'application/vnd.ims.lti.v2.toolsettings+json';
 export const SETTINGS_SIMPLE_TYPE = 'application/vnd.ims.lti.v2.toolsettings.simple+json';
 // Launch parameters (2.0 top level, 1.3 inside the custom claim) that carry each settings URL.
+// A proxy that requests a settings service also asks (via message parameters) for its URL to be sent in
+// each launch; the platform substitutes the variable. Moodle sends these as custom_<name>.
+export const SETTINGS_PARAMETERS = [
+  { service: 'ToolProxySettings', name: 'system_setting_url', variable: 'ToolProxy.custom.url' },
+  { service: 'ToolProxyBindingSettings', name: 'context_setting_url', variable: 'ToolProxyBinding.custom.url' },
+  { service: 'LtiLinkSettings', name: 'link_setting_url', variable: 'LtiLink.custom.url' },
+];
 export const SETTINGS_LEVELS = { system: 'system_setting_url', context: 'context_setting_url', link: 'link_setting_url' };
 const SECRET_PLACEHOLDER = '[redacted]';
 
@@ -80,7 +87,7 @@ export function buildToolProxy({ base, name, profile, tcProfileUrl, toolServices
         resource_name: { default_value: name, key: 'resource.name' },
         description: { default_value: 'Harness launch', key: 'resource.description' },
         icon_info: {},
-        message: [{ message_type: 'basic-lti-launch-request', path: '/lti/launch', enabled_capability: [], parameter: [] }],
+        message: [{ message_type: 'basic-lti-launch-request', path: '/lti/launch', enabled_capability: [], parameter: SETTINGS_PARAMETERS.filter(p => toolServices.some(s => s.split(':').pop() === p.service)).map(({ name, variable }) => ({ name, variable })) }],
       }],
     },
     security_contract: {

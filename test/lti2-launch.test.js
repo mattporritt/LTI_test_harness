@@ -157,4 +157,7 @@ test('settings helpers', () => {
   assert.throws(() => settingsUrl({}, 'bogus', 'u'));
   const p = buildToolProxy({ base: 'https://t', name: 'X', profile: { '@id': 'https://m/p' }, tcProfileUrl: 'https://m/p', toolServices: ['tcp:ToolProxySettings', 'tcp:ToolProxy.collection'], sharedSecret: 's' });
   assert.deepEqual(p.security_contract.tool_service.map(s => s.action), [['GET', 'PUT'], ['POST']]);
+  assert.deepEqual(p.tool_profile.resource_handler[0].message[0].parameter, [{ name: 'system_setting_url', variable: 'ToolProxy.custom.url' }]);
+  const none = buildToolProxy({ base: 'https://t', name: 'X', profile: { '@id': 'https://m/p' }, tcProfileUrl: 'https://m/p', toolServices: ['tcp:ToolProxy.collection'], sharedSecret: 's' });
+  assert.deepEqual(none.tool_profile.resource_handler[0].message[0].parameter, []);
 });
