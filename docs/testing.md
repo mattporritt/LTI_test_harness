@@ -127,6 +127,26 @@ Requirements and gotchas:
 - A wrong `reg_password` (or a bad signature) makes Moodle answer 400 and leaves the
   registration Pending; the harness records `rejected` with Moodle's response.
 
+### LTI 2.0 launches and Tool Settings
+
+`npm test` covers these in `test/lti2-launch.test.js` (a fake Moodle verifies the proxy signature) and, for the
+1.3 path, in `test/harness.test.js`. Against a real Moodle:
+
+1. Register a proxy that asks for the settings services:
+   `{"origins":["https://your-moodle"],"toolServices":["tcp:ToolProxy.collection","tcp:ToolProxySettings","tcp:ToolProxyBindingSettings","tcp:LtiLinkSettings"]}`,
+   and select the matching services in Moodle's registration form (*Tool Settings* as well as *Tool Proxy*).
+2. Accept the registration in Moodle, then add an *External tool* activity that uses the registered tool and open it.
+   The browser must reach the harness (`PUBLIC_URL`). The launch inspector shows `Protocol 2.0`.
+3. Use **Tool Settings** in the inspector to write and then read the system, context and link settings. The URLs
+   come from the launch parameters Moodle sends (`system_setting_url`, `context_setting_url`, `link_setting_url`).
+4. For a tool with no tool proxy (the MDL-90476 case), register the harness as an LTI 1.3 tool with the Tool
+   Settings service enabled and custom parameters such as `system_setting_url=$ToolProxy.custom.url`, launch it, and use
+   the same section: it requests a `toolsetting` bearer token and calls the `tool/{typeid}` settings URL. On Moodle
+   without the MDL-90476 fix the write answers 500; with it the write succeeds. Moodle's token endpoint fetches the
+   harness JWKS itself, so its HTTP security settings must allow that host and port.
+
+The results recorded on Moodle main are in the [validation record](lti2-launch-settings-validation.md).
+
 ## Platform mode
 
 `npm test` includes `test/platform.test.js`, which runs the harness as a platform

@@ -48,8 +48,10 @@ The returned platform has `dynamicRegistration.deploymentPending` until complete
 
 ## LTI 2.0 tool proxy registration
 
-Registration only: no LTI 2.0 launches, Tool Settings or re-registration. The harness
-acts as the tool provider for Moodle's *Manage external tool registrations*.
+The harness acts as the tool provider for Moodle's *Manage external tool registrations*.
+After registration it also accepts LTI 2.0 launches and acts as a Tool Settings client
+(see [Launches and Tool Settings](#lti-20-launches-and-tool-settings)). Not covered:
+re-registration and other 2.0 services.
 
 Management API (bearer or Basic auth; secrets redacted like `/api/consumers`):
 
@@ -81,6 +83,39 @@ requests are accepted unless `requireSignature` is true. A request carrying
 minutes, with an unused nonce, otherwise 401. Requests naming an untrusted profile or
 return origin get 400 and nothing is fetched. These refusals do not consume the
 registration (they are recorded as `lastRefusal`).
+
+### LTI 2.0 launches and Tool Settings
+
+**Launch.** A successfully registered proxy can be launched. `POST /lti/launch` with
+`lti_version=LTI-2p0`, `lti_message_type=basic-lti-launch-request`, `resource_link_id`, and
+`oauth_consumer_key` equal to the registration's `guid` (the tool proxy guid) is verified exactly like
+an LTI 1.1 launch (HMAC-SHA1 over the form, fresh timestamp, one-use nonce) using the proxy's shared
+secret. The launch is recorded with `version: "2.0"` and `registrationId`. Unknown guids, proxies that
+did not register successfully, bad signatures and replays are refused with 400.
+
+**Tool Settings client.** `POST /api/launches/{id}/actions` (or the form in the launch inspector) for 1.3 and
+2.0 resource launches:
+
+| Field | Meaning |
+| --- | --- |
+| `action` | `settings-get` or `settings-put` |
+| `level` | `system` (default), `context` or `link`; the URL is read from `system_setting_url`, `context_setting_url` or `link_setting_url` in the launch (2.0 parameters, or the 1.3 custom claim) |
+| `settingsUrl` | Optional URL override (the origin must be trusted) |
+| `format` | `simple` (default, `application/vnd.ims.lti.v2.toolsettings.simple+json`) or `full` (JSON-LD graph, `application/vnd.ims.lti.v2.toolsettings+json`) |
+| `settings` | For `settings-put`: a JSON object, or `key=value` lines, of string values |
+
+For a 2.0 launch the request is OAuth 1.0 signed (with body hash) using the tool proxy guid and shared
+secret; the proxy must have requested the settings services in `toolServices`
+(Moodle ids `tcp:ToolProxySettings`, `tcp:ToolProxyBindingSettings`, `tcp:LtiLinkSettings`). For each of those the
+proxy also asks, through its launch message `parameter` list, for the matching `system_setting_url`,
+`context_setting_url` or `link_setting_url` (variables such as `ToolProxy.custom.url`); Moodle sends nothing
+unless asked. A literal `{link_id}` in a URL is replaced by the launch's resource link id. For a 1.3 launch the
+harness requests a client-credentials token with scope
+`https://purl.imsglobal.org/spec/lti-ts/scope/toolsetting`. That second path needs no tool proxy, and is how
+a tool with no proxy reaches Moodle's Tool Settings service (MDL-90476); the registered 2.0 flow is not
+required for it. The result is `{status, contentType, response, url, level, method, success}`; the platform's
+own status (for example 401 or 404) is reported, not hidden.
+
 
 ## Register (manual)
 

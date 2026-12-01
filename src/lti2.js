@@ -1,7 +1,8 @@
 import { randomUUID, randomBytes } from 'node:crypto';
 import { insist, equal, webURL, oauthSignature, oauthHeader } from './protocol.js';
 
-// LTI 2.0 tool proxy registration only: no LTI 2.0 launches, Tool Settings or re-registration.
+// LTI 2.0: tool proxy registration, launches signed with the proxy shared secret, and a Tool Settings client.
+// Not covered: re-registration and other 2.0 services.
 export const TOOL_PROXY_TYPE = 'application/vnd.ims.lti.v2.toolproxy+json';
 // LTI 2.0 names this as the profile's response media type (written ToolConsumerProfile+json in the
 // spec; media types are case-insensitive). The spec does not require an Accept header, but asking for
@@ -10,6 +11,19 @@ export const TOOL_PROXY_TYPE = 'application/vnd.ims.lti.v2.toolproxy+json';
 export const PROFILE_TYPE = 'application/vnd.ims.lti.v2.toolconsumerprofile+json';
 export const DEFAULT_TOOL_SERVICES = ['tcp:ToolProxy.collection'];
 const PROXY_SERVICE_ID = 'ToolProxy.collection';
+export const SETTINGS_SCOPE = 'https://purl.imsglobal.org/spec/lti-ts/scope/toolsetting';
+// Tool Settings media types: the full JSON-LD graph and the simple key/value form.
+export const SETTINGS_TYPE = 'application/vnd.ims.lti.v2.toolsettings+json';
+export const SETTINGS_SIMPLE_TYPE = 'application/vnd.ims.lti.v2.toolsettings.simple+json';
+// Launch parameters (2.0 top level, 1.3 inside the custom claim) that carry each settings URL.
+// A proxy that requests a settings service also asks (via message parameters) for its URL to be sent in
+// each launch; the platform substitutes the variable. Moodle sends these as custom_<name>.
+export const SETTINGS_PARAMETERS = [
+  { service: 'ToolProxySettings', name: 'system_setting_url', variable: 'ToolProxy.custom.url' },
+  { service: 'ToolProxyBindingSettings', name: 'context_setting_url', variable: 'ToolProxyBinding.custom.url' },
+  { service: 'LtiLinkSettings', name: 'link_setting_url', variable: 'LtiLink.custom.url' },
+];
+export const SETTINGS_LEVELS = { system: 'system_setting_url', context: 'context_setting_url', link: 'link_setting_url' };
 const SECRET_PLACEHOLDER = '[redacted]';
 
 // Services are plain ids (for example "tcp:NoSuchService"); anything is allowed on purpose
@@ -73,18 +87,48 @@ export function buildToolProxy({ base, name, profile, tcProfileUrl, toolServices
         resource_name: { default_value: name, key: 'resource.name' },
         description: { default_value: 'Harness launch', key: 'resource.description' },
         icon_info: {},
-        message: [{ message_type: 'basic-lti-launch-request', path: '/lti/launch', enabled_capability: [], parameter: [] }],
+        message: [{ message_type: 'basic-lti-launch-request', path: '/lti/launch', enabled_capability: [], parameter: SETTINGS_PARAMETERS.filter(p => toolServices.some(s => s.split(':').pop() === p.service)).map(({ name, variable }) => ({ name, variable })) }],
       }],
     },
     security_contract: {
       shared_secret: sharedSecret,
-      tool_service: toolServices.map(service => ({ '@type': 'RestServiceProfile', service, action: ['POST'] })),
+      tool_service: toolServices.map(service => ({ '@type': 'RestServiceProfile', service, action: /Settings$/.test(service) ? ['GET', 'PUT'] : ['POST'] })),
     },
   };
 }
 
 const redactProxy = proxy => proxy ? { ...proxy, security_contract: { ...proxy.security_contract, shared_secret: SECRET_PLACEHOLDER } } : proxy;
 export const redactRegistration = ({ sharedSecret, ...r }) => ({ ...r, toolProxy: redactProxy(r.toolProxy) });
+
+// Find the successfully registered proxy a 2.0 launch belongs to: the consumer key is the tool proxy guid.
+export function launchRegistration(registrations, key) {
+  return registrations.find(r => r.status === 'success' && r.guid && r.guid === key && r.sharedSecret);
+}
+
+// Settings URL for a level: an explicit override wins, otherwise the launch's own parameter.
+export function settingsUrl(claims, level, override) {
+  insist(Object.hasOwn(SETTINGS_LEVELS, level), 'Unknown settings level');
+  const name = SETTINGS_LEVELS[level];
+  const url = override || claims?.[name] || claims?.['https://purl.imsglobal.org/spec/lti/claim/custom']?.[name] || claims?.[`custom_${name}`];
+  insist(typeof url === 'string' && url, `Launch did not provide ${name}; supply a URL`);
+  // Moodle leaves {link_id} in the 1.3 link URL: it is the launch's resource link id.
+  const link = claims?.resource_link_id ?? claims?.['https://purl.imsglobal.org/spec/lti/claim/resource_link']?.id;
+  if (url.includes('{link_id}')) { insist(link !== undefined && link !== null && link !== '', 'Launch has no resource link id for {link_id}'); return url.replaceAll('{link_id}', encodeURIComponent(String(link))); }
+  return url;
+}
+
+// Settings are a flat string map. Accept a JSON object, or key=value lines from the admin form.
+export function parseSettings(value) {
+  let obj = value;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (text.startsWith('{')) { try { obj = JSON.parse(text); } catch { insist(false, 'Settings are not valid JSON'); } }
+    else obj = Object.fromEntries(text.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf('='); insist(i > 0, 'Settings lines must be key=value'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
+  }
+  insist(obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).length <= 100, 'Settings must be an object');
+  for (const [k, v] of Object.entries(obj)) insist(k.length > 0 && k.length <= 200 && typeof v === 'string' && v.length <= 2000, 'Settings keys and values must be strings');
+  return obj;
+}
 
 export function lti2Registration({ base, request, registrations, replays, save, clock = Date.now }) {
   const now = () => Math.floor(clock() / 1000);
