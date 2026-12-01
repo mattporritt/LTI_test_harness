@@ -46,6 +46,42 @@ and returns the saved platform (200). It requires management authentication and
 replaces its deployment list. Use it when a dynamic response omitted deployment_id.
 The returned platform has `dynamicRegistration.deploymentPending` until completed.
 
+## LTI 2.0 tool proxy registration
+
+Registration only: no LTI 2.0 launches, Tool Settings or re-registration. The harness
+acts as the tool provider for Moodle's *Manage external tool registrations*.
+
+Management API (bearer or Basic auth; secrets redacted like `/api/consumers`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/lti2/registrations` | Create `{name, origins, toolServices?, requireSignature?}`; returns `registrationUrl` (201) |
+| GET | `/api/lti2/registrations` | List registrations |
+| GET | `/api/lti2/registrations/{id}` | Read one, including the captured request, fetched profile, tool proxy sent and platform response |
+| DELETE | `/api/lti2/registrations/{id}` | Delete |
+
+`origins` are the trusted Moodle origins: the profile URL, the tool proxy service URL
+and the return URL must all be on one of them. `toolServices` is the list sent in
+`security_contract.tool_service`; default `["tcp:ToolProxy.collection"]`, which Moodle
+accepts. Any ids may be supplied, e.g. `["tcp:NoSuchService"]`, to reproduce MDL-90477.
+
+Paste `registrationUrl` (`/lti2/register/{id}`, public, single use) as the Registration
+URL of a Moodle registration and click Register. The harness then: checks origins and
+OAuth (below), GETs `tc_profile_url` with `Accept: application/vnd.ims.lti.v2.toolconsumerprofile+json`
+(the profile's response media type; the spec does not mandate an Accept header, but Moodle answers 400 to anything but this exact lowercase value) and `lti_version=LTI-2p0` appended to the URL as the spec directs, finds `tcp:ToolProxy.collection` in `service_offered`,
+POSTs the tool proxy (`application/vnd.ims.lti.v2.toolproxy+json`, signed with
+`reg_key`/`reg_password`), stores the result and redirects the browser to the return URL
+with `status=success`, or `status=failure&lti_errormsg=...`. Registration `status` is
+`success`, `rejected` (non-2xx from the platform: the response `status` and `body` are
+kept, so a 500 TypeError is visible), or `failed` (profile or network problem).
+
+Authentication: real Moodle posts the registration form **unsigned**, so unsigned
+requests are accepted unless `requireSignature` is true. A request carrying
+`oauth_signature` must be valid (key = `reg_key`, secret = `reg_password`), within 5
+minutes, with an unused nonce, otherwise 401. Requests naming an untrusted profile or
+return origin get 400 and nothing is fetched. These refusals do not consume the
+registration (they are recorded as `lastRefusal`).
+
 ## Register (manual)
 
 ```sh

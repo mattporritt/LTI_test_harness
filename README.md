@@ -338,6 +338,19 @@ Moodle's `enrol_lti`/`auth_lti` tool side. Steps in brief; the
 
 Platform services (AGS, NRPS) and Basic Outcomes are not implemented in this mode.
 
+## Optional: LTI 2.0 tool proxy registration
+
+Registration only, for testing Moodle's legacy LTI 2.0 registration screen
+(see [API](docs/api.md#lti-20-tool-proxy-registration) and [testing](docs/testing.md#lti-20-tool-proxy-registration)).
+
+1. Create a registration: `POST /api/lti2/registrations` with `{"name": "...", "origins": ["https://your-moodle"]}`,
+   or use the **LTI 2.0 tool proxy registration** form in `/admin`. Optional `toolServices` overrides the
+   service list sent in the tool proxy (`["tcp:NoSuchService"]` reproduces MDL-90477).
+2. In Moodle, open **Manage external tool registrations**, configure a registration with the returned
+   `registrationUrl`, select the `basic-lti-launch-request` capability and the *Tool Proxy* service, and click Register.
+3. Expect it under **Accepted** (default config). Read the captured request/response with
+   `GET /api/lti2/registrations/{id}`. Moodle must forward the Authorization header to PHP.
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -364,6 +377,7 @@ Platform services (AGS, NRPS) and Basic Outcomes are not implemented in this mod
 | Deep Linking 2.0 | Single-resource signed response, preserved data and grade line item |
 | AGS 2.0 / NRPS 2.0 | Read/create line items, send scores/read results, read memberships; pagination via API |
 | Submission Review | Matching local learner answers, preserved for_user, read-only view |
+| LTI 2.0 registration | Registration only: the harness acts as the LTI 2.0 tool provider for Moodle's *Manage external tool registrations*; fetches the consumer profile, posts a tool proxy with configurable services (e.g. unknown ones to reproduce MDL-90477), captures the platform's response; no LTI 2.0 launches |
 | Platform mode | Harness as LTI 1.3 platform: resource link and Deep Linking launches to a tool, configurable claims, verified Deep Linking responses |
 | Manual / automation | Browser forms and bearer-authenticated JSON API; persisted claims and service transcripts |
 
@@ -374,7 +388,7 @@ The separate [development-baseline results](docs/moodle-validation.md) retain it
 core_ltix failures. MDL-89973 remains reproducible on main. Fresh-install results do
 not prove stored-URL migration, backup/restore, course copy or mobile interoperability.
 Platform mode was exercised against Moodle's tool side; see its
-[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0, registration updates, legacy Content-Item
+[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 launches and Tool Settings (LTI 2.0 tool proxy registration only is supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), registration updates, legacy Content-Item
 selection, Tool Settings, full AGS CRUD and Asset Processor are not implemented.
 
 ## Configuration, persistence and development
