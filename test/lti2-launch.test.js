@@ -153,6 +153,9 @@ test('settings helpers', () => {
   assert.equal(settingsUrl({ system_setting_url: 'u1' }, 'system'), 'u1');
   assert.equal(settingsUrl({ 'https://purl.imsglobal.org/spec/lti/claim/custom': { context_setting_url: 'u2' } }, 'context'), 'u2');
   assert.equal(settingsUrl({}, 'link', 'u3'), 'u3');
+  assert.equal(settingsUrl({ resource_link_id: '12', link_setting_url: 'https://m/links/{link_id}/custom' }, 'link'), 'https://m/links/12/custom');
+  assert.equal(settingsUrl({ 'https://purl.imsglobal.org/spec/lti/claim/resource_link': { id: '7' }, 'https://purl.imsglobal.org/spec/lti/claim/custom': { link_setting_url: 'https://m/links/{link_id}/custom' } }, 'link'), 'https://m/links/7/custom');
+  assert.throws(() => settingsUrl({ link_setting_url: 'https://m/links/{link_id}/custom' }, 'link'));
   assert.throws(() => settingsUrl({}, 'system'));
   assert.throws(() => settingsUrl({}, 'bogus', 'u'));
   const p = buildToolProxy({ base: 'https://t', name: 'X', profile: { '@id': 'https://m/p' }, tcProfileUrl: 'https://m/p', toolServices: ['tcp:ToolProxySettings', 'tcp:ToolProxy.collection'], sharedSecret: 's' });

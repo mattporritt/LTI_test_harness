@@ -111,6 +111,9 @@ export function settingsUrl(claims, level, override) {
   const name = SETTINGS_LEVELS[level];
   const url = override || claims?.[name] || claims?.['https://purl.imsglobal.org/spec/lti/claim/custom']?.[name] || claims?.[`custom_${name}`];
   insist(typeof url === 'string' && url, `Launch did not provide ${name}; supply a URL`);
+  // Moodle leaves {link_id} in the 1.3 link URL: it is the launch's resource link id.
+  const link = claims?.resource_link_id ?? claims?.['https://purl.imsglobal.org/spec/lti/claim/resource_link']?.id;
+  if (url.includes('{link_id}')) { insist(link !== undefined && link !== null && link !== '', 'Launch has no resource link id for {link_id}'); return url.replaceAll('{link_id}', encodeURIComponent(String(link))); }
   return url;
 }
 

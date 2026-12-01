@@ -140,8 +140,12 @@ Requirements and gotchas:
 3. Use **Tool Settings** in the inspector to write and then read the system, context and link settings. The URLs
    come from the launch parameters Moodle sends (`system_setting_url`, `context_setting_url`, `link_setting_url`).
 4. For a tool with no tool proxy (the MDL-90476 case), register the harness as an LTI 1.3 tool with the Tool
-   Settings service enabled, launch it, and use the same section: it requests a `toolsetting` bearer token and
-   calls the `tool/{typeid}` settings URL. On Moodle without the MDL-90476 fix the write fails; with it the write succeeds.
+   Settings service enabled and custom parameters such as `system_setting_url=$ToolProxy.custom.url`, launch it, and use
+   the same section: it requests a `toolsetting` bearer token and calls the `tool/{typeid}` settings URL. On Moodle
+   without the MDL-90476 fix the write answers 500; with it the write succeeds. Moodle's token endpoint fetches the
+   harness JWKS itself, so its HTTP security settings must allow that host and port.
+
+The results recorded on Moodle main are in the [validation record](lti2-launch-settings-validation.md).
 
 ## Platform mode
 

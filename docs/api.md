@@ -106,7 +106,10 @@ did not register successfully, bad signatures and replays are refused with 400.
 
 For a 2.0 launch the request is OAuth 1.0 signed (with body hash) using the tool proxy guid and shared
 secret; the proxy must have requested the settings services in `toolServices`
-(Moodle ids `tcp:ToolProxySettings`, `tcp:ToolProxyBindingSettings`, `tcp:LtiLinkSettings`). For a 1.3 launch the
+(Moodle ids `tcp:ToolProxySettings`, `tcp:ToolProxyBindingSettings`, `tcp:LtiLinkSettings`). For each of those the
+proxy also asks, through its launch message `parameter` list, for the matching `system_setting_url`,
+`context_setting_url` or `link_setting_url` (variables such as `ToolProxy.custom.url`); Moodle sends nothing
+unless asked. A literal `{link_id}` in a URL is replaced by the launch's resource link id. For a 1.3 launch the
 harness requests a client-credentials token with scope
 `https://purl.imsglobal.org/spec/lti-ts/scope/toolsetting`. That second path needs no tool proxy, and is how
 a tool with no proxy reaches Moodle's Tool Settings service (MDL-90476); the registered 2.0 flow is not

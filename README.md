@@ -360,6 +360,9 @@ LTI 2.0 support (see [API](docs/api.md#lti-20-tool-proxy-registration) and [test
    the MDL-90476 case) it uses a bearer token with the `toolsetting` scope. The URL comes from the launch
    (`system_setting_url`, `context_setting_url`, `link_setting_url`) or can be supplied.
 
+The launch and Tool Settings results on Moodle main, including the MDL-90476 before/after, are in the
+[launch and settings validation record](docs/lti2-launch-settings-validation.md).
+
 The scenarios validated on Moodle main (happy path, unknown service before and after the MDL-90477 fix,
 service not offered, bad signature) are recorded in the
 [LTI 2.0 validation record](docs/lti2-registration-validation.md).
