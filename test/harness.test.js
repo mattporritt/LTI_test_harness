@@ -67,6 +67,10 @@ before(async () => {
       return res.end('<imsx_POXEnvelopeResponse><imsx_codeMajor>success</imsx_codeMajor></imsx_POXEnvelopeResponse>');
     }
     assert.equal(req.headers.authorization, 'Bearer platform-service-token');
+    if (req.url.startsWith('/mod/lti/services.php/tool/')) { // Tool Settings for a tool without a tool proxy (MDL-90476 path)
+      if (req.method === 'PUT') { res.writeHead(200); return res.end(); }
+      return res.end(JSON.stringify({ colour: 'blue' }));
+    }
     if (req.url === '/members') return res.end(JSON.stringify({ id: issuer + '/members', members: [{ user_id: 'user-1', roles: ['Learner'] }] }));
     if (req.method === 'POST' && req.url.includes('/lineitems?')) { res.writeHead(201); return res.end(JSON.stringify({ id: issuer + '/mod/lti/services.php/contexts/7/lineitems/12?type_id=3', ...JSON.parse(raw) })); }
     if (req.method === 'POST') { res.writeHead(204); return res.end(); }
@@ -105,6 +109,19 @@ test('verified LTI 1.3 launch is inspectable and interactive', async () => {
   const page = await (await fetch(base + '/session/' + id)).text(); assert.match(page, /Verified launch claims/);
   assert.equal((await (await api(`/api/launches/${id}/actions`, { action: 'answer', answer: '4' })).json()).correct, true);
   assert.equal((await (await api(`/api/launches/${id}/actions`, { action: 'answer', answer: '3' })).json()).correct, false);
+});
+test('Tool Settings over LTI 1.3 uses a toolsetting-scoped bearer token and the custom-claim URL', async () => {
+  const url = issuer + '/mod/lti/services.php/tool/3';
+  const id = await launch('LtiResourceLinkRequest', { [LTI + 'custom']: { system_setting_url: url } });
+  seen.length = 0;
+  const get = await (await api(`/api/launches/${id}/actions`, { action: 'settings-get', level: 'system' })).json();
+  assert.equal(get.success, true); assert.deepEqual(get.response, { colour: 'blue' });
+  assert.equal(new URLSearchParams(seen.find(s => s.url === '/token').raw).get('scope'), 'https://purl.imsglobal.org/spec/lti-ts/scope/toolsetting');
+  const put = await (await api(`/api/launches/${id}/actions`, { action: 'settings-put', level: 'system', settings: { colour: 'red' } })).json();
+  assert.equal(put.success, true);
+  const sent = seen.find(s => s.method === 'PUT');
+  assert.equal(sent.headers['content-type'], 'application/vnd.ims.lti.v2.toolsettings.simple+json'); assert.equal(sent.raw, '{"colour":"red"}');
+  assert.equal((await api(`/api/launches/${id}/actions`, { action: 'settings-get', level: 'context' })).status, 400); // no context URL in the launch
 });
 test('state is one-use even when callbacks arrive concurrently', async () => {
   const data = await login();

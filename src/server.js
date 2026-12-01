@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Store } from './store.js';
 import { dynamicRegistration } from './registration.js';
 import { platformMode } from './platform.js';
-import { lti2Registration, redactRegistration, DEFAULT_TOOL_SERVICES } from './lti2.js';
+import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
 
@@ -111,6 +111,7 @@ export function createHarness(options = {}) {
       if (content === 'echo') controls += '<section><h2>Claims explorer</h2><p>This resource displays verified platform claims below.</p></section>';
       else controls += `<section><h2>Interactive test content</h2><p>What is 2 + 2?</p>${actionForm('answer', '<label>Your answer<input type="number" name="answer" required></label>', 'Check answer')}<p>Checking the answer records a local result. Send a score separately below.</p></section>`;
       if (l.version === '1.3') controls += `<section><h2>Platform services</h2>${actionForm('lineitems', '', 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade'), 'Create line item')}${actionForm('members', '', 'Read roster')}${actionForm('results', '', 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>` + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score for launched user')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`;
+      if (['1.3', '2.0'].includes(l.version)) controls += `<section><h2>Tool Settings</h2>${actionForm('settings-get', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Read settings')}${actionForm('settings-put', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings (key=value per line, or a JSON object)<textarea name="settings"></textarea></label><label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Write settings')}<p>${l.version === '2.0' ? 'Signed with the tool proxy shared secret. The proxy must have requested the settings services.' : 'Uses a bearer token with the toolsetting scope.'} The URL comes from the launch (system_setting_url, context_setting_url, link_setting_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section>`;
     }
     page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
@@ -122,6 +123,36 @@ export function createHarness(options = {}) {
     insist(typeof r.access_token === 'string' && r.token_type?.toLowerCase() === 'bearer', 'Invalid platform token response', 502);
     if (r.scope) insist(scopes.every(s => r.scope.split(' ').includes(s)), 'Platform did not grant requested scope', 403);
     return r.access_token;
+  }
+  // Tool Settings client. LTI 2.0 launches sign with the tool proxy secret; LTI 1.3 launches use a
+  // bearer token with the toolsetting scope (this is also the path for tools without a tool proxy).
+  async function settingsAction(l, input) {
+    insist(['1.3', '2.0'].includes(l.version) && l.messageType !== 'LtiSubmissionReviewRequest', 'Tool Settings needs an LTI 1.3 or 2.0 resource launch');
+    const level = input.level || 'system';
+    const url = settingsUrl(l.claims, level, input.settingsUrl);
+    const put = input.action === 'settings-put';
+    const simple = input.format !== 'full';
+    const mediaType = simple ? SETTINGS_SIMPLE_TYPE : SETTINGS_TYPE;
+    let body;
+    if (put) {
+      const settings = parseSettings(input.settings);
+      body = JSON.stringify(simple ? settings : { '@context': 'http://purl.imsglobal.org/ctx/lti/v2/ToolSettings', '@graph': [{ '@type': { system: 'ToolProxy', context: 'ToolProxyBinding', link: 'LtiLink' }[level], '@id': url, custom: settings }] });
+    }
+    const method = put ? 'PUT' : 'GET';
+    let authorization; let origins;
+    if (l.version === '2.0') {
+      const r = d.lti2.find(r => r.id === l.registrationId); insist(r?.sharedSecret, 'Tool proxy was removed');
+      origins = r.origins; insist(origins.includes(webURL(url).origin), 'Service origin is not trusted');
+      authorization = oauthHeader(method, url, r.sharedSecret, r.guid, body ?? '');
+    } else {
+      const p = d.platforms.find(p => p.id === l.platformId); insist(p, 'Platform was removed');
+      origins = p.origins; insist(origins.includes(webURL(url).origin), 'Service origin is not registered');
+      authorization = `Bearer ${await accessToken(p, [SETTINGS_SCOPE])}`;
+    }
+    const r = await request(url, { method, headers: { Authorization: authorization, ...(put ? { 'Content-Type': mediaType } : { Accept: mediaType }) }, ...(put ? { body } : {}) }, origins);
+    let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
+    const result = { status: r.status, contentType: r.headers['content-type'] ?? null, response, url, level, method, success: r.status >= 200 && r.status < 300 };
+    l.actions.push({ action: input.action, at: new Date().toISOString(), result }); store.save(); return result;
   }
   async function action(l, input) {
     const action = input.action;
@@ -160,6 +191,7 @@ export function createHarness(options = {}) {
       const result = { ...r, success: r.status >= 200 && r.status < 300 && /<(?:\w+:)?imsx_codeMajor\b[^>]*>\s*success\s*<\//.test(r.body) };
       l.actions.push({ action, url, at: new Date().toISOString(), result }); store.save(); return result;
     }
+    if (action === 'settings-get' || action === 'settings-put') return settingsAction(l, input);
     insist(l.version === '1.3', 'This action requires LTI 1.3');
     const p = d.platforms.find(p => p.id === l.platformId);
     insist(p, 'Platform was removed');
@@ -340,9 +372,12 @@ export function createHarness(options = {}) {
           d.replays[`${p.id}:${claims.nonce}`] = Date.now() + 10 * 60 * 1000;
           l = store.addLaunch({ version: '1.3', platformId: p.id, messageType, claims, warnings });
         } else {
-          insist(!(req.headers['content-type'] || '').startsWith('application/json'), 'LTI 1.1 requires form encoding');
-          const consumer = d.consumers.find(c => c.key === input.oauth_consumer_key); insist(consumer, 'Unknown consumer');
-          insist(input.lti_message_type === 'basic-lti-launch-request' && input.lti_version === 'LTI-1p0', 'Unsupported LTI 1.1 message');
+          insist(!(req.headers['content-type'] || '').startsWith('application/json'), 'LTI 1.1 and 2.0 launches require form encoding');
+          const proxy = input.lti_version === 'LTI-2p0' ? launchRegistration(d.lti2, input.oauth_consumer_key) : undefined;
+          // LTI 2.0 launches are signed like 1.1 launches, with the tool proxy guid and shared secret.
+          const consumer = proxy ? { id: proxy.id, secret: proxy.sharedSecret } : d.consumers.find(c => c.key === input.oauth_consumer_key);
+          insist(consumer, input.lti_version === 'LTI-2p0' ? 'Unknown tool proxy' : 'Unknown consumer');
+          insist(input.lti_message_type === 'basic-lti-launch-request' && (proxy ? input.lti_version === 'LTI-2p0' : input.lti_version === 'LTI-1p0'), 'Unsupported LTI 1.1 or 2.0 message');
           insist(input.resource_link_id && input.oauth_nonce && input.oauth_signature_method === 'HMAC-SHA1' && (!input.oauth_version || input.oauth_version === '1.0'), 'Missing launch fields or unsupported signature');
           insist(/^\d+$/.test(input.oauth_timestamp || '') && Math.abs(now() - Number(input.oauth_timestamp)) <= 300, 'OAuth timestamp outside allowed window');
           const replay = `oauth:${consumer.id}:${input.oauth_nonce}`;
@@ -350,7 +385,7 @@ export function createHarness(options = {}) {
           insist(equal(input.oauth_signature, oauthSignature('POST', base + req.url, Object.entries(input), consumer.secret)), 'Invalid OAuth signature');
           d.replays[replay] = Date.now() + 10 * 60 * 1000;
           const { oauth_signature, ...claims } = input;
-          l = store.addLaunch({ version: '1.1', consumerId: consumer.id, messageType: input.lti_message_type, claims });
+          l = store.addLaunch(proxy ? { version: '2.0', registrationId: proxy.id, messageType: input.lti_message_type, claims } : { version: '1.1', consumerId: consumer.id, messageType: input.lti_message_type, claims });
         }
         res.writeHead(303, { Location: `/session/${l.id}` }); return res.end();
       }

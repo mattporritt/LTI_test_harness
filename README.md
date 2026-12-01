@@ -340,8 +340,8 @@ Platform services (AGS, NRPS) and Basic Outcomes are not implemented in this mod
 
 ## Optional: LTI 2.0 tool proxy registration
 
-Registration only, for testing Moodle's legacy LTI 2.0 registration screen
-(see [API](docs/api.md#lti-20-tool-proxy-registration) and [testing](docs/testing.md#lti-20-tool-proxy-registration)).
+Tool proxy registration, launches with the registered proxy and Tool Settings, for testing Moodle's legacy
+LTI 2.0 support (see [API](docs/api.md#lti-20-tool-proxy-registration) and [testing](docs/testing.md#lti-20-tool-proxy-registration)).
 
 1. Create a registration: `POST /api/lti2/registrations` with `{"name": "...", "origins": ["https://your-moodle"]}`,
    or use the **LTI 2.0 tool proxy registration** form in `/admin`. Optional `toolServices` overrides the
@@ -350,6 +350,15 @@ Registration only, for testing Moodle's legacy LTI 2.0 registration screen
    `registrationUrl`, select the `basic-lti-launch-request` capability and the *Tool Proxy* service, and click Register.
 3. Expect it under **Accepted** (default config). Read the captured request/response with
    `GET /api/lti2/registrations/{id}`. Moodle must forward the Authorization header to PHP.
+
+4. After Moodle accepts the registration, add an External tool activity from the registered tool. A launch signed with
+   the proxy's shared secret (consumer key = the tool proxy guid) is verified and shown in the launch inspector as
+   version `2.0`. To use Tool Settings, create the registration with `toolServices` that include the settings services
+   (for example `["tcp:ToolProxy.collection","tcp:ToolProxySettings","tcp:ToolProxyBindingSettings","tcp:LtiLinkSettings"]`).
+5. The launch inspector has a **Tool Settings** section for 2.0 and 1.3 launches: read and write the system, context
+   and link settings. For 2.0 the request is OAuth signed with the proxy secret; for 1.3 (tools with no tool proxy,
+   the MDL-90476 case) it uses a bearer token with the `toolsetting` scope. The URL comes from the launch
+   (`system_setting_url`, `context_setting_url`, `link_setting_url`) or can be supplied.
 
 The scenarios validated on Moodle main (happy path, unknown service before and after the MDL-90477 fix,
 service not offered, bad signature) are recorded in the
@@ -381,7 +390,7 @@ service not offered, bad signature) are recorded in the
 | Deep Linking 2.0 | Single-resource signed response, preserved data and grade line item |
 | AGS 2.0 / NRPS 2.0 | Read/create line items, send scores/read results, read memberships; pagination via API |
 | Submission Review | Matching local learner answers, preserved for_user, read-only view |
-| LTI 2.0 registration | Registration only: the harness acts as the LTI 2.0 tool provider for Moodle's *Manage external tool registrations*; fetches the consumer profile, posts a tool proxy with configurable services (e.g. unknown ones to reproduce MDL-90477), captures the platform's response; no LTI 2.0 launches |
+| LTI 2.0 registration | The harness acts as the LTI 2.0 tool provider for Moodle's *Manage external tool registrations*; fetches the consumer profile, posts a tool proxy with configurable services (e.g. unknown ones to reproduce MDL-90477), captures the platform's response; verifies LTI 2.0 launches signed with the proxy secret; Tool Settings client (system, context and link settings) for 2.0 proxies and 1.3 tools |
 | Platform mode | Harness as LTI 1.3 platform: resource link and Deep Linking launches to a tool, configurable claims, verified Deep Linking responses |
 | Manual / automation | Browser forms and bearer-authenticated JSON API; persisted claims and service transcripts |
 
@@ -392,7 +401,7 @@ The separate [development-baseline results](docs/moodle-validation.md) retain it
 core_ltix failures. MDL-89973 remains reproducible on main. Fresh-install results do
 not prove stored-URL migration, backup/restore, course copy or mobile interoperability.
 Platform mode was exercised against Moodle's tool side; see its
-[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 launches and Tool Settings (LTI 2.0 tool proxy registration only is supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), registration updates, legacy Content-Item
+[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 re-registration and other 2.0 services (registration, launches and Tool Settings are supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), registration updates, legacy Content-Item
 selection, Tool Settings, full AGS CRUD and Asset Processor are not implemented.
 
 ## Configuration, persistence and development
