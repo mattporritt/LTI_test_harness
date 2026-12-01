@@ -88,6 +88,28 @@ using the Compose-managed service. Keep the proxy's large OIDC response-header
 buffer. The development HTTPS tool and optional internal service can run together;
 they have separate volumes and registrations. Neither shares Moodle's database.
 
+## LTI 2.0 registration
+
+The same service can run the LTI 2.0 tool proxy registration scenarios from
+[the validation record](../../docs/lti2-registration-validation.md). It is a manual or
+browser (Behat/Selenium) check rather than a PHPUnit one, because the registration URL
+is opened by a browser session; this fragment does not add a test for it.
+
+- Create a registration with the management API using the token and the internal
+  `TEST_LTI_TOOL_URL`: `POST /api/lti2/registrations` with `origins` set to the test
+  site's origin (for example `http://webserver`) and the `toolServices` the scenario needs.
+- Use the returned `registrationUrl` in Moodle's registration form. The URL is built from
+  `MOODLE_DOCKER_LTI_HARNESS_PUBLIC_URL` (`http://ltimock:8080` by default), which Selenium
+  and the webserver resolve but a host browser does not. For a host browser publish the
+  service or use a proxied origin as described above.
+- The harness container fetches Moodle's profile and tool proxy endpoints, so its
+  `origins` must name the Moodle origin it can reach, and outbound requests from `ltimock`
+  to the webserver must work. The webserver must forward `Authorization` to PHP-FPM.
+- Registrations are single use and stored in the `lti-harness-data` volume.
+
+This was validated on the development site through a separate harness container (see the
+validation record), not through this Compose fragment.
+
 ## Lifecycle and evidence
 
 Use the same wrapper/fragment when checking `ps`, `logs ltimock`, or stopping just

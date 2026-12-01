@@ -86,16 +86,46 @@ rejection, token handling, replay and pending-deployment cases.
 ## LTI 2.0 tool proxy registration
 
 `npm test` runs `test/lti2.test.js` against a fake Moodle (profile and tool proxy
-services, with Moodle's exact-Accept and OAuth body-hash checks). For the real flow:
-create a registration (`POST /api/lti2/registrations` with your Moodle origin), then in
-Moodle open *Site administration > Plugins > Activity modules > External tool > Manage
-external tool registrations*, configure a registration with the returned URL (select
-the `basic-lti-launch-request` capability and the *Tool Proxy* service) and click the
-tick. Expect Accepted for the default config. With `toolServices: ["tcp:NoSuchService"]`
-a fixed Moodle returns 400 (Rejected); an unfixed one returns 500, shown in the
-registration's `response.body`. The Moodle web server must forward the Authorization
-header to PHP (see [Moodle setup](moodle.md#apache--php-fpm-authentication)). The tool
-URL needs only to be reachable from the browser; Moodle never calls the harness here.
+services, with Moodle's exact-Accept and OAuth body-hash checks). For the real flow,
+the results recorded on Moodle main are in the
+[validation record](lti2-registration-validation.md).
+
+Browser steps (the registration URL is single use, so repeat step 1 for each attempt):
+
+1. Create a registration for your Moodle origin:
+   `POST /api/lti2/registrations` with `{"origins":["https://your-moodle"]}` (add
+   `toolServices` to change what the tool proxy asks for). Copy the returned
+   `registrationUrl`.
+2. In Moodle as administrator open *Site administration > Plugins > Activity modules >
+   External tool > Manage external tool registrations* and choose *Configure a new
+   external tool registration*.
+3. Enter a name and the `registrationUrl`. **Select at least one capability (for example
+   `basic-lti-launch-request`) and at least one service (the *Tool Proxy* service);
+   Moodle's form requires both.** Save.
+4. In the Configured tab click the tick (Register) beside the new row. The harness runs
+   the registration and Moodle shows the outcome.
+5. Check the result in Moodle (Accepted, Pending or Rejected tab) and in the harness
+   with `GET /api/lti2/registrations/{id}` (`status`, `response.status`, `response.body`).
+
+| `toolServices` | Moodle with the MDL-90477 fix | Moodle without it |
+| --- | --- | --- |
+| default (`["tcp:ToolProxy.collection"]`) | 201, Accepted | 201, Accepted |
+| an unknown service, e.g. `"tcp:NoSuchService"` | 400, Rejected | 500 `TypeError`, kept in `response.body`; stays Pending |
+| a real service Moodle did not offer, e.g. `"tcp:Outcomes.LTI1"` with only *Tool Proxy* selected | 400, Rejected | 400, Rejected |
+
+Requirements and gotchas:
+
+- The registration URL must be reachable **from the browser** (the browser posts the
+  form to it), and `PUBLIC_URL` should be that origin. Moodle never calls the harness
+  in this flow, so a plain HTTP origin is fine. The harness itself must reach the Moodle
+  profile and tool proxy URLs, and their origin must be listed in `origins`.
+- The Moodle web server must forward the Authorization header to PHP (see
+  [Moodle setup](moodle.md#apache--php-fpm-authentication)); without it the signed tool
+  proxy request is rejected.
+- Moodle refuses a second registration with the same registration URL while one is
+  Pending or Accepted, so create a new harness registration for each attempt.
+- A wrong `reg_password` (or a bad signature) makes Moodle answer 400 and leaves the
+  registration Pending; the harness records `rejected` with Moodle's response.
 
 ## Platform mode
 
