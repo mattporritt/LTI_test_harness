@@ -37,10 +37,11 @@ tools; it does not modify Moodle or integrate its PHPUnit/Behat configuration au
 
 Scope follows the workplan's explicit external-harness list, not every feature in
 the broader Moodle migration. LTI 1.1 and 1.3 basic launches and the enumerated
-advanced workflows are implemented. LTI 2.0 registration/launch is excluded from
-this release: the workplan's wider regression matrix includes it, but its external
-basic-tool milestone explicitly names 1.1 and 1.3. Existing characterisation tests
-and vendor regression tools remain necessary for the 2.0 migration guardrail.
+advanced workflows are implemented. LTI 2.0 **tool proxy registration** is supported (registration only, see
+[API](api.md#lti-20-tool-proxy-registration)); LTI 2.0 launches, Tool Settings and
+registration updates or re-registration are excluded. The workplan's external
+basic-tool milestone names 1.1 and 1.3, so existing characterisation tests and
+vendor regression tools remain necessary for the rest of the 2.0 migration guardrail.
 
 Manual and platform-initiated LTI dynamic registration of new clients are supported.
 Registration updates are excluded. Deep Linking

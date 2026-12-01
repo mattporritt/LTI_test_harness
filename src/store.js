@@ -14,6 +14,7 @@ export class Store {
       this.data = { version: 1, kid: randomUUID(), privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }), platforms: [], consumers: [], pending: {}, replays: {}, launches: [] };
       this.save();
     }
+    this.data.lti2 ??= []; // Added after the first release; older state files default it in.
     if (this.data.version !== 1) throw new Error('Unsupported data schema');
   }
   save() {

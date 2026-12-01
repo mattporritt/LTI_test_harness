@@ -83,6 +83,20 @@ including Pending → Activate and a learner launch/grade. `npm test` also exerc
 an independent discovery/registration server followed by a signed LTI launch, plus
 rejection, token handling, replay and pending-deployment cases.
 
+## LTI 2.0 tool proxy registration
+
+`npm test` runs `test/lti2.test.js` against a fake Moodle (profile and tool proxy
+services, with Moodle's exact-Accept and OAuth body-hash checks). For the real flow:
+create a registration (`POST /api/lti2/registrations` with your Moodle origin), then in
+Moodle open *Site administration > Plugins > Activity modules > External tool > Manage
+external tool registrations*, configure a registration with the returned URL (select
+the `basic-lti-launch-request` capability and the *Tool Proxy* service) and click the
+tick. Expect Accepted for the default config. With `toolServices: ["tcp:NoSuchService"]`
+a fixed Moodle returns 400 (Rejected); an unfixed one returns 500, shown in the
+registration's `response.body`. The Moodle web server must forward the Authorization
+header to PHP (see [Moodle setup](moodle.md#apache--php-fpm-authentication)). The tool
+URL needs only to be reachable from the browser; Moodle never calls the harness here.
+
 ## Platform mode
 
 `npm test` includes `test/platform.test.js`, which runs the harness as a platform

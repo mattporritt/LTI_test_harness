@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Store } from './store.js';
 import { dynamicRegistration } from './registration.js';
 import { platformMode } from './platform.js';
+import { lti2Registration, redactRegistration, DEFAULT_TOOL_SERVICES } from './lti2.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
 
@@ -82,14 +83,16 @@ export function createHarness(options = {}) {
   }
   const platformSide = platformMode({ base, data: d, save: () => store.save(), requestJSON, authorize, checkOrigin, body, page, json, pretty });
   const dynamic = dynamicRegistration({ base, request, platformData, platforms: d.platforms, save: () => store.save() });
+  const lti2 = lti2Registration({ base, request, registrations: d.lti2, replays: d.replays, save: () => store.save() });
   function registration() {
-    return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, initiate_login_uri: `${base}/lti/login`, redirect_uris: [launchURL], jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: launchURL, messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
+    return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, lti2_registrations: `${base}/api/lti2/registrations`, initiate_login_uri: `${base}/lti/login`, redirect_uris: [launchURL], jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: launchURL, messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
   }
   function adminPage(res) {
     page(res, 'Tool administration', `<p>Register a platform, then copy these tool endpoints into its external-tool configuration. Use this service only with test accounts.</p><section><h2>Tool endpoints</h2>${pretty(registration())}</section>
     <section><h2>Dynamic registration</h2><p>Create a one-use link, paste it into Moodle’s Add LTI Advantage field, then confirm registration. Links expire after 10 minutes.</p><form method="post" action="/admin/registration-links">${field('origins','Trusted platform origins (comma separated)','','text')}${field('name','Tool name','LTI test harness')}<button>Create registration link</button></form></section>
     <section><h2>Register an LTI 1.3 platform</h2><form method="post" action="/admin/platforms">${field('name','Display name')}${field('issuer','Issuer (exact platform value)', '', 'url')}${field('clientId','Client ID')}${field('deploymentIds','Deployment IDs (comma separated)')}${field('authUrl','Authentication URL', '', 'url')}${field('tokenUrl','Access token URL', '', 'url')}${field('jwksUrl','Public keyset URL', '', 'url')}<label>Additional trusted service origins (comma separated)<input name="serviceOrigins" placeholder="https://services.example.org"></label><button>Register platform</button></form></section>
     <section><h2>Register an LTI 1.1 consumer</h2><form method="post" action="/admin/consumers">${field('name','Consumer display name')}${field('key','Consumer key')}${field('secret','Shared secret', '', 'password')}<label>Trusted outcome service origins (comma separated)<input name="serviceOrigins" placeholder="https://lms.example.org"></label><button>Register consumer</button></form></section>
+    <section><h2>LTI 2.0 tool proxy registration</h2><p class="muted">Registration only. Create a registration, then paste its URL as the registration URL in Moodle's External tool registrations and click Register.</p><form method="post" action="/admin/lti2/registrations">${field('name','Tool name','LTI test harness')}${field('origins','Trusted Moodle origins (comma separated)','','text')}<label>Tool services (one per line; default ${e(DEFAULT_TOOL_SERVICES.join(', '))})<textarea name="toolServices"></textarea></label><button>Create registration</button></form>${pretty(d.lti2.map(redactRegistration).map(({ profile, toolProxy, ...r }) => r))}</section>
     <section><h2>Registrations</h2>${pretty(d.platforms)}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}</section>
     ${platformSide.adminSection()}
     <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>`);
@@ -221,6 +224,11 @@ export function createHarness(options = {}) {
           return page(res, 'Dynamic registration complete', `<section role="status"><p>Client ${e(result.platform.clientId)} saved. ${result.platform.deploymentIds.length ? 'Deployment saved.' : 'Deployment ID not supplied: add it through harness administration before launching.'} Review and activate the tool in Moodle.</p><button id="registration-close">Return to platform</button><script src="/registration-close.js"></script></section>${pretty(result.platform)}`);
         }
       }
+      const lti2Path = path.match(/^\/lti2\/register\/([^/]+)$/);
+      if (lti2Path && req.method === 'POST') {
+        const result = await lti2.register(lti2Path[1], await body(req), base + req.url);
+        res.writeHead(303, { Location: result.redirect }); return res.end();
+      }
       if (req.method === 'GET' && path === '/health') return json(res, 200, { status: 'ok', version: '0.1.0' });
       if (req.method === 'GET' && path === '/.well-known/jwks.json') return json(res, 200, { keys: [publicJwk(d.privateKey, d.kid)] });
       if (req.method === 'GET' && path === '/registration') return json(res, 200, registration());
@@ -248,6 +256,15 @@ export function createHarness(options = {}) {
           if (deploymentPath[1] === 'api') return json(res, 200, p);
           res.writeHead(303, { Location: '/admin' }); return res.end();
         }
+        if (['/api/lti2/registrations', '/admin/lti2/registrations'].includes(path) && req.method === 'POST') {
+          const r = lti2.create(await body(req));
+          if (path.startsWith('/api')) return json(res, 201, redactRegistration(r));
+          res.writeHead(303, { Location: '/admin' }); return res.end();
+        }
+        if (req.method === 'GET' && path === '/api/lti2/registrations') return json(res, 200, lti2.list().map(redactRegistration));
+        const lti2Api = path.match(/^\/api\/lti2\/registrations\/([^/]+)$/);
+        if (lti2Api && req.method === 'GET') return json(res, 200, redactRegistration(lti2.find(lti2Api[1])));
+        if (lti2Api && req.method === 'DELETE') { lti2.remove(lti2Api[1]); return json(res, 200, { deleted: true }); }
         if (req.method === 'GET' && path === '/api/platforms') return json(res, 200, d.platforms);
         if (req.method === 'GET' && path === '/api/consumers') return json(res, 200, d.consumers.map(({ secret, ...c }) => c));
         if (req.method === 'GET' && path === '/api/launches') return json(res, 200, d.launches);

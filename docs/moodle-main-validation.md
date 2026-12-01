@@ -161,3 +161,16 @@ No unresolved harness MUST FIX finding remains. No second review pass was run.
 - Orchestrator verify was DEGRADED for stale sitemap; code/docs usable. The first
   query drifted to unrelated code; a bounded mod_lti query identified relevant
   files, which were checked directly. No stale site-navigation claim was used.
+
+## LTI 2.0 tool proxy registration (1 December 2026)
+
+Real browser run against `https://webserver2` (Moodle main, 6.0dev, build 2026112400)
+with the harness at `http://localhost:8081` (container on the Moodle network, Moodle CA
+mounted). Default config: Register ended with the registration under **Accepted** and
+Moodle returned 201. `toolServices: ["tcp:NoSuchService"]` on this unfixed main returned
+HTTP 500 (`TypeError: get_class(): Argument #1 ($object) must be of type object, false given`
+in `ltiservice_toolproxy ... toolproxy.php:141`, MDL-90477), captured in the registration's
+`response.body`. Two findings the fake Moodle could not show: Moodle returns 400 for the
+profile GET unless `Accept` is exactly the profile media type, and the dev Apache needed
+the Authorization forwarding from [Moodle setup](moodle.md#apache--php-fpm-authentication).
+Temporary Moodle debug edits were reverted; no Moodle code is changed or committed.
