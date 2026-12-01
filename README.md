@@ -351,6 +351,10 @@ Registration only, for testing Moodle's legacy LTI 2.0 registration screen
 3. Expect it under **Accepted** (default config). Read the captured request/response with
    `GET /api/lti2/registrations/{id}`. Moodle must forward the Authorization header to PHP.
 
+The scenarios validated on Moodle main (happy path, unknown service before and after the MDL-90477 fix,
+service not offered, bad signature) are recorded in the
+[LTI 2.0 validation record](docs/lti2-registration-validation.md).
+
 ## Troubleshooting
 
 | Symptom | What to check |
