@@ -34,6 +34,7 @@ before(async () => {
     let raw = ''; for await (const c of req) raw += c;
     seen.push({ method: req.method, url: req.url, headers: req.headers, raw });
     if (req.url.startsWith('/mod/lti/services.php/profile/')) {
+      assert.equal(new URL(req.url, 'http://x').searchParams.get('lti_version'), 'LTI-2p0'); // spec: provider appends lti_version
       // Real Moodle answers 400 unless Accept is exactly the profile media type.
       if (req.headers.accept !== 'application/vnd.ims.lti.v2.toolconsumerprofile+json') { res.writeHead(400); return res.end('No handler found'); }
       if (mode === 'profile-500') { res.writeHead(500); return res.end('boom'); }

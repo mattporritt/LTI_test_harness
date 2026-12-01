@@ -68,7 +68,7 @@ accepts. Any ids may be supplied, e.g. `["tcp:NoSuchService"]`, to reproduce MDL
 Paste `registrationUrl` (`/lti2/register/{id}`, public, single use) as the Registration
 URL of a Moodle registration and click Register. The harness then: checks origins and
 OAuth (below), GETs `tc_profile_url` with `Accept: application/vnd.ims.lti.v2.toolconsumerprofile+json`
-(Moodle requires exactly that), finds `tcp:ToolProxy.collection` in `service_offered`,
+(the profile's response media type; the spec does not mandate an Accept header, but Moodle answers 400 to anything but this exact lowercase value) and `lti_version=LTI-2p0` appended to the URL as the spec directs, finds `tcp:ToolProxy.collection` in `service_offered`,
 POSTs the tool proxy (`application/vnd.ims.lti.v2.toolproxy+json`, signed with
 `reg_key`/`reg_password`), stores the result and redirects the browser to the return URL
 with `status=success`, or `status=failure&lti_errormsg=...`. Registration `status` is

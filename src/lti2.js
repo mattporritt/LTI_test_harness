@@ -3,7 +3,10 @@ import { insist, equal, webURL, oauthSignature, oauthHeader } from './protocol.j
 
 // LTI 2.0 tool proxy registration only: no LTI 2.0 launches, Tool Settings or re-registration.
 export const TOOL_PROXY_TYPE = 'application/vnd.ims.lti.v2.toolproxy+json';
-// Moodle matches the Accept header exactly against the resource's format, so send only this value.
+// LTI 2.0 names this as the profile's response media type (written ToolConsumerProfile+json in the
+// spec; media types are case-insensitive). The spec does not require an Accept header, but asking for
+// the profile type is ordinary content negotiation. Moodle's exact, case-sensitive match against the
+// lowercase form is why this exact value is sent; other platforms accept it too.
 export const PROFILE_TYPE = 'application/vnd.ims.lti.v2.toolconsumerprofile+json';
 export const DEFAULT_TOOL_SERVICES = ['tcp:ToolProxy.collection'];
 const PROXY_SERVICE_ID = 'ToolProxy.collection';
@@ -146,7 +149,9 @@ export function lti2Registration({ base, request, registrations, replays, save, 
     r.status = 'registering'; save();
     let profile;
     try {
-      const got = await request(profileUrl.href, { headers: { Accept: PROFILE_TYPE } }, r.origins);
+      // Tool Management 4.1.1: the provider appends lti_version to the profile URL before the GET.
+      const fetchUrl = new URL(profileUrl.href); fetchUrl.searchParams.set('lti_version', 'LTI-2p0');
+      const got = await request(fetchUrl.href, { headers: { Accept: PROFILE_TYPE } }, r.origins);
       insist(got.status === 200, `Profile fetch returned HTTP ${got.status}`);
       try { profile = JSON.parse(got.body); } catch { insist(false, 'Profile is not valid JSON'); }
       insist(profile && typeof profile === 'object' && !Array.isArray(profile), 'Profile is not a JSON object');
