@@ -13,7 +13,7 @@ systems must trust each other's certificates and reach the same advertised URLs.
 
 1. Open `PUBLIC_URL/admin` and authenticate as `admin` with `HARNESS_TOKEN`.
 2. Under **Dynamic registration**, enter Moodle's exact origin in **Trusted platform
-   origins**, e.g. `https://webserver`, and a distinctive **Tool name**. Origins
+   origins**, e.g. `https://webserver.test`, and a distinctive **Tool name**. Origins
    include scheme/port, but no path or query. For Moodle installed at `/moodle`,
    trust the origin; discovery is separately checked against its exact issuer path.
    Add other origins only when you intentionally trust a platform that puts its
@@ -56,7 +56,7 @@ Issue the same capability using the authenticated API:
 curl --fail-with-body "$PUBLIC_URL/api/registration-links" \
   -H "Authorization: Bearer $HARNESS_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Harness dynamic test","origins":["https://webserver"]}'
+  -d '{"name":"Harness dynamic test","origins":["https://webserver.test"]}'
 ```
 
 HTTP 201 returns `{"url":".../lti/register/<id>","expiresAt":"..."}`. Use the

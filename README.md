@@ -33,7 +33,7 @@ password and API token, **not** a Moodle password or LTI client ID. Choose one s
 | Your environment | Setup |
 | --- | --- |
 | Checking the harness by itself | Use the local Compose command below |
-| HTTPS Moodle in Docker, including `https://webserver` | Use the HTTPS example below, or route through your existing trusted development proxy |
+| HTTPS Moodle in Docker, including `https://webserver.test` | Use the HTTPS example below, or route through your existing trusted development proxy |
 | Container-only HTTP PHPUnit/Behat environment | Use the [moodle-docker service fragment](integrations/moodle-docker/README.md); its default `ltimock` hostname is not reachable from a host browser |
 | Moodle on another server | Deploy the harness behind an HTTPS proxy reachable from that server and your browser; use that public origin as `PUBLIC_URL` |
 
@@ -128,7 +128,7 @@ or follow the manual field mapping below.
 ### Dynamic registration (recommended for Moodle)
 
 1. Open `PUBLIC_URL/admin`. Under **Dynamic registration**, enter your Moodle origin
-   in **Trusted platform origins**, e.g. `https://webserver`, and a tool name.
+   in **Trusted platform origins**, e.g. `https://webserver.test`, and a tool name.
 2. Click **Create registration link** and copy the one-use URL (valid ten minutes).
 3. In Moodle **Manage tools**, paste it into **Tool URL** and click **Add LTI Advantage**.
    If prompted about existing tools, choose **Register as a new external tool**.
@@ -205,8 +205,8 @@ In `$PUBLIC_URL/admin`, under **Register an LTI 1.3 platform**, enter:
 Click **Register platform**. The registered Moodle platform should appear on the
 admin page. Registration is required in **both systems** before a launch can work.
 
-For upstream main at `https://webserver`, the platform endpoints are normally
-`https://webserver/mod/lti/auth.php`, `/mod/lti/token.php` and `/mod/lti/certs.php`.
+For upstream main at `https://webserver.test`, the platform endpoints are normally
+`https://webserver.test/mod/lti/auth.php`, `/mod/lti/token.php` and `/mod/lti/certs.php`.
 The development branch may use `/ltix/` instead. Do not copy client/deployment IDs
 from this README or another installation. Preserve exact URL spelling, scheme,
 port and issuer trailing-slash behaviour; the harness validates them.

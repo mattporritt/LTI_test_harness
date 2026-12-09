@@ -7,7 +7,10 @@ use the endpoints and IDs that your installed site displays.
 ## Network and HTTPS
 
 Before choosing URLs, confirm the site's actual `$CFG->wwwroot` in its `config.php`.
-Use that site's hostname, not another checkout's Docker instance. The browser, tool
+Use that site's hostname, not another checkout's Docker instance. moodle-docker
+instances use `webserver.test`, `webserver2.test` and so on; `.test` is reserved, so it
+never clashes with a real domain. The harness itself can stay on its `nip.io` name,
+which needs no `/etc/hosts` entry. The browser, tool
 container and LMS container must all reach the configured origins. Host `localhost`
 is not the host machine when resolved from another container.
 
@@ -134,7 +137,7 @@ After replacing the tool container, reload this dedicated proxy to refresh its D
    set placement `default_usage=enabled` and its `deep_linking_url` to `/lti/launch`
    at the tool's public origin. A selected but disabled placement cannot create links.
 7. Moodle's configuration details provide the client/deployment IDs. For the tested
-   branch, the issuer is `https://webserver` and endpoints are `/ltix/auth.php`,
+   branch, the issuer is `https://webserver.test` and endpoints are `/ltix/auth.php`,
    `/ltix/token.php`, `/ltix/certs.php`. In pre-core Moodle they are commonly under
    `/mod/lti/`; copy your site's displayed values rather than assuming either layout.
 8. Enable AGS **grade sync and column management**, NRPS, and grade acceptance.
