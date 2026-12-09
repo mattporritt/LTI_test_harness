@@ -59,6 +59,17 @@ export function createHarness(options = {}) {
     insist(r.status >= 200 && r.status < 300, `Upstream HTTP ${r.status}: ${r.body.slice(0, 500)}`, 502);
     try { return JSON.parse(r.body); } catch { insist(false, 'Upstream returned invalid JSON', 502); }
   }
+  // LTI 1.1 POX envelope; `inner` is the already-escaped XML inside imsx_POXBody.
+  const poxEnvelope = inner => `<?xml version="1.0" encoding="UTF-8"?><imsx_POXEnvelopeRequest xmlns="http://www.imsglobal.org/services/ltiv1p1/xsd/imsoms_v1p0"><imsx_POXHeader><imsx_POXRequestHeaderInfo><imsx_version>V1.0</imsx_version><imsx_messageIdentifier>${randomUUID()}</imsx_messageIdentifier></imsx_POXRequestHeaderInfo></imsx_POXHeader><imsx_POXBody>${inner}</imsx_POXBody></imsx_POXEnvelopeRequest>`;
+  // A service response is clean when it is empty or POX XML with no HTML or PHP notice text mixed in.
+  function responseProblems(body) {
+    const text = body.trim(); const problems = [];
+    if (!text) return problems;
+    if (!/^(<\?xml[^>]*\?>\s*)?<(?:\w+:)?imsx_POXEnvelopeResponse\b/.test(text)) problems.push('Body is not a POX envelope response');
+    if (/<(?:div|br|p|pre|b|table|html|body)\b/i.test(text)) problems.push('Body contains HTML');
+    if (/\b(?:debugging|deprecated|warning|notice|fatal error|stack trace|exception)\b\s*[:(]/i.test(text)) problems.push('Body contains PHP or Moodle debugging text');
+    return problems;
+  }
   function authorize(req, res) {
     const auth = req.headers.authorization || '';
     const basic = Buffer.from(auth.startsWith('Basic ') ? auth.slice(6) : '', 'base64').toString();
@@ -112,7 +123,7 @@ export function createHarness(options = {}) {
       else controls += `<section><h2>Interactive test content</h2><p>What is 2 + 2?</p>${actionForm('answer', '<label>Your answer<input type="number" name="answer" required></label>', 'Check answer')}<p>Checking the answer records a local result. Send a score separately below.</p></section>`;
       if (l.version === '1.3') controls += `<section><h2>Platform services</h2>${actionForm('lineitems', '', 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade'), 'Create line item')}${actionForm('members', '', 'Read roster')}${actionForm('results', '', 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>` + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score for launched user')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`;
       if (['1.3', '2.0'].includes(l.version)) controls += `<section><h2>Tool Settings</h2>${actionForm('settings-get', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Read settings')}${actionForm('settings-put', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings (key=value per line, or a JSON object)<textarea name="settings"></textarea></label><label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Write settings')}<p>${l.version === '2.0' ? 'Signed with the tool proxy shared secret. The proxy must have requested the settings services.' : 'Uses a bearer token with the toolsetting scope.'} The URL comes from the launch (system_setting_url, context_setting_url, link_setting_url) unless overridden.</p></section>`;
-      if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section>`;
+      if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section><section><h2>Service message</h2><p>Sends a signed POX message of any type, for example to reach a platform message-handler plugin, and reports whether the response is clean.</p>${actionForm('pox-message', field('messageType', 'Message type (XML element name)', 'fixture_message'), 'Send service message')}</section>`;
     }
     page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
   }
@@ -186,9 +197,27 @@ export function createHarness(options = {}) {
       insist(input.scoreGiven !== undefined && String(input.scoreGiven).trim() && Number.isFinite(score) && score >= 0 && score <= 100, 'Score must be between 0 and 100');
       const url = l.claims.lis_outcome_service_url;
       insist(url && l.claims.lis_result_sourcedid, 'Launch has no outcome service');
-      const xml = `<?xml version="1.0" encoding="UTF-8"?><imsx_POXEnvelopeRequest xmlns="http://www.imsglobal.org/services/ltiv1p1/xsd/imsoms_v1p0"><imsx_POXHeader><imsx_POXRequestHeaderInfo><imsx_version>V1.0</imsx_version><imsx_messageIdentifier>${randomUUID()}</imsx_messageIdentifier></imsx_POXRequestHeaderInfo></imsx_POXHeader><imsx_POXBody><replaceResultRequest><resultRecord><sourcedGUID><sourcedId>${e(l.claims.lis_result_sourcedid)}</sourcedId></sourcedGUID><result><resultScore><language>en</language><textString>${score / 100}</textString></resultScore></result></resultRecord></replaceResultRequest></imsx_POXBody></imsx_POXEnvelopeRequest>`;
+      const xml = poxEnvelope(`<replaceResultRequest><resultRecord><sourcedGUID><sourcedId>${e(l.claims.lis_result_sourcedid)}</sourcedId></sourcedGUID><result><resultScore><language>en</language><textString>${score / 100}</textString></resultScore></result></resultRecord></replaceResultRequest>`);
       const r = await request(url, { method: 'POST', headers: { Authorization: oauthHeader('POST', url, consumer.secret, consumer.key, xml), 'Content-Type': 'application/xml' }, body: xml }, consumer.origins);
       const result = { ...r, success: r.status >= 200 && r.status < 300 && /<(?:\w+:)?imsx_codeMajor\b[^>]*>\s*success\s*<\//.test(r.body) };
+      l.actions.push({ action, url, at: new Date().toISOString(), result }); store.save(); return result;
+    }
+    if (action === 'pox-message') {
+      // Sends an arbitrary signed POX message, for example to reach a platform's message-handler plugins.
+      insist(l.version === '1.1', 'POX messages require LTI 1.1');
+      const consumer = d.consumers.find(c => c.id === l.consumerId);
+      insist(consumer, 'Consumer was removed');
+      const messageType = String(input.messageType ?? '');
+      insist(/^[A-Za-z_][\w.-]{0,99}$/.test(messageType) && !/^xml/i.test(messageType), 'messageType must be an XML element name');
+      const messageBody = input.messageBody === undefined ? '' : String(input.messageBody);
+      insist(messageBody.length <= 10000 && !/<\?|<!/.test(messageBody), 'messageBody must be plain element content of at most 10000 characters');
+      const url = input.serviceUrl || l.claims.lis_outcome_service_url;
+      insist(url, 'Launch has no service URL; supply serviceUrl');
+      const xml = poxEnvelope(`<${messageType}>${messageBody}</${messageType}>`);
+      const r = await request(url, { method: 'POST', headers: { Authorization: oauthHeader('POST', url, consumer.secret, consumer.key, xml), 'Content-Type': 'application/xml' }, body: xml }, consumer.origins);
+      const problems = responseProblems(r.body);
+      const tag = name => r.body.match(new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>\\s*([^<]*?)\\s*</`))?.[1] ?? null;
+      const result = { ...r, messageType, success: r.status >= 200 && r.status < 300, clean: problems.length === 0, problems, codeMajor: tag('imsx_codeMajor'), description: tag('imsx_description') };
       l.actions.push({ action, url, at: new Date().toISOString(), result }); store.save(); return result;
     }
     if (action === 'settings-get' || action === 'settings-put') return settingsAction(l, input);
