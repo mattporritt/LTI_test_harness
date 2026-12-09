@@ -168,11 +168,11 @@ curl --fail-with-body "$TOOL_URL/api/launches/$LAUNCH_ID/actions" \
 | `results` | Optional `lineitemUrl`, `pageUrl` | GET AGS results |
 | `members` | Optional `pageUrl` | GET NRPS membership container |
 | `outcome` | `scoreGiven` 0–100 | LTI 1.1 Basic Outcomes `replaceResult`, normalized to 0–1 |
-| `pox-message` | `messageType` (XML element name), optional `messageBody` (element content), optional `serviceUrl` | LTI 1.1 only. Sends a signed POX message of any type to `lis_outcome_service_url` (or a trusted `serviceUrl`), for example to reach a platform's message-handler plugins. Returns `status`, `headers`, `body`, `success`, `clean` and `problems` |
+| `pox-message` | `messageType` (XML element name), optional `messageBody` (element content), optional `serviceUrl` | LTI 1.1 only. Sends a signed POX message of any type to `lis_outcome_service_url` (or a trusted `serviceUrl`), for example to reach a platform's message-handler plugins. Returns `status`, `headers`, `body`, `success`, `clean`, `problems`, and the POX `codeMajor` and `description` when the response has them |
 
 `pox-message` results report `clean:false`, with reasons in `problems`, when the response body is not
 empty or a POX envelope response, contains HTML, or contains PHP/Moodle debugging text. Use it with the
-platform's debug display on to prove that a handler or deprecation notice does not corrupt endpoint output.
+platform's debug display on. Note that a platform may already suppress debug display on its service endpoints (Moodle's `service.php` does), so also assert `codeMajor`: a platform error such as a missing class is still a clean POX response with `codeMajor: failure`. The smoke script fails on `failure` unless `ALLOW_FAILURE=true`.
 `_smoke_test/moodle-message-handler.js` runs it against a selected LTI 1.1 launch
 (`HARNESS_URL`, `HARNESS_TOKEN`, `LEGACY_LAUNCH_ID`, optional `MESSAGE_TYPE`).
 

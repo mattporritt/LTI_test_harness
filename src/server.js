@@ -216,7 +216,8 @@ export function createHarness(options = {}) {
       const xml = poxEnvelope(`<${messageType}>${messageBody}</${messageType}>`);
       const r = await request(url, { method: 'POST', headers: { Authorization: oauthHeader('POST', url, consumer.secret, consumer.key, xml), 'Content-Type': 'application/xml' }, body: xml }, consumer.origins);
       const problems = responseProblems(r.body);
-      const result = { ...r, messageType, success: r.status >= 200 && r.status < 300, clean: problems.length === 0, problems };
+      const tag = name => r.body.match(new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>\\s*([^<]*?)\\s*</`))?.[1] ?? null;
+      const result = { ...r, messageType, success: r.status >= 200 && r.status < 300, clean: problems.length === 0, problems, codeMajor: tag('imsx_codeMajor'), description: tag('imsx_description') };
       l.actions.push({ action, url, at: new Date().toISOString(), result }); store.save(); return result;
     }
     if (action === 'settings-get' || action === 'settings-put') return settingsAction(l, input);

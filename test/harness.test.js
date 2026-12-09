@@ -65,6 +65,7 @@ before(async () => {
       res.setHeader('Content-Type', 'application/xml');
       if (req.url === '/pox/empty') return res.end('');
       if (req.url === '/pox/xml') return res.end('<?xml version="1.0"?><imsx_POXEnvelopeResponse><imsx_codeMajor>unsupported</imsx_codeMajor></imsx_POXEnvelopeResponse>');
+      if (req.url === '/pox/failure') return res.end('<imsx_POXEnvelopeResponse xmlns="x"><imsx_POXHeader><imsx_POXResponseHeaderInfo><imsx_statusInfo><imsx_codeMajor>failure</imsx_codeMajor><imsx_description>Class "x" not found</imsx_description></imsx_statusInfo></imsx_POXResponseHeaderInfo></imsx_POXHeader></imsx_POXEnvelopeResponse>');
       if (req.url === '/pox/debug') return res.end('<div class="notifytiny debuggingmessage">Debugging: The plugin ltisource_x is deprecated</div><imsx_POXEnvelopeResponse/>');
       return res.end('Warning: something leaked');
     }
@@ -250,8 +251,11 @@ test('LTI 1.1 pox-message sends a signed custom message and reports clean output
   assert.equal(result.messageType, 'fixture_message');
   const raw = seen.findLast(r => r.url === '/pox/empty').raw;
   assert.match(raw, /<imsx_POXBody><fixture_message><a>1&amp;2<\/a><\/fixture_message><\/imsx_POXBody>/);
+  assert.equal(result.codeMajor, null);
   result = await (await send('/pox/xml')).json();
-  assert.equal(result.clean, true);
+  assert.equal(result.clean, true); assert.equal(result.codeMajor, 'unsupported');
+  result = await (await send('/pox/failure')).json();
+  assert.equal(result.clean, true); assert.equal(result.codeMajor, 'failure'); assert.equal(result.description, 'Class "x" not found');
   result = await (await send('/pox/debug')).json();
   assert.equal(result.success, true); assert.equal(result.clean, false);
   assert.ok(result.problems.some(p => /HTML/.test(p)) && result.problems.some(p => /debugging/.test(p)));

@@ -14,4 +14,6 @@ const result = await r.json();
 assert.equal(r.status, 200, JSON.stringify(result));
 assert.equal(result.success, true, `Platform returned HTTP ${result.status}: ${result.body?.slice(0, 300)}`);
 assert.equal(result.clean, true, `Response is not clean: ${result.problems?.join('; ')}`);
-console.log(JSON.stringify({ launch: id, messageType, status: result.status, clean: result.clean, bodyBytes: result.body.length }, null, 2));
+// A platform-side error (for example a missing class) is still a clean POX response, so check the status too.
+if (process.env.ALLOW_FAILURE !== 'true') assert.notEqual(result.codeMajor, 'failure', `Platform reported failure: ${result.description}`);
+console.log(JSON.stringify({ launch: id, messageType, status: result.status, clean: result.clean, codeMajor: result.codeMajor, bodyBytes: result.body.length }, null, 2));
