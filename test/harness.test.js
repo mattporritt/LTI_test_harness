@@ -57,6 +57,17 @@ before(async () => {
     }
     if (req.url === '/redirect') { res.writeHead(302, { Location: issuer + '/members' }); return res.end(); }
     if (req.url === '/denied') { res.writeHead(403); return res.end(JSON.stringify({ error: 'permission denied' })); }
+    if (req.url.startsWith('/pox/')) { // Message-handler style POX request; the body depends on the path.
+      const auth = new URLSearchParams();
+      for (const pair of req.headers.authorization.slice(6).split(', ')) { const [k, v] = pair.split('='); auth.set(decodeURIComponent(k), decodeURIComponent(v.slice(1, -1))); }
+      assert.equal(auth.get('oauth_body_hash'), createHash('sha1').update(raw).digest('base64'));
+      assert.equal(auth.get('oauth_signature'), oauthSignature('POST', issuer + req.url, auth, 'shared-secret'));
+      res.setHeader('Content-Type', 'application/xml');
+      if (req.url === '/pox/empty') return res.end('');
+      if (req.url === '/pox/xml') return res.end('<?xml version="1.0"?><imsx_POXEnvelopeResponse><imsx_codeMajor>unsupported</imsx_codeMajor></imsx_POXEnvelopeResponse>');
+      if (req.url === '/pox/debug') return res.end('<div class="notifytiny debuggingmessage">Debugging: The plugin ltisource_x is deprecated</div><imsx_POXEnvelopeResponse/>');
+      return res.end('Warning: something leaked');
+    }
     if (req.url === '/outcome') {
       assert.match(req.headers.authorization, /^OAuth /);
       const auth = new URLSearchParams();
@@ -226,6 +237,29 @@ test('LTI 1.1 HMAC-SHA1 launch, replay rejection and Basic Outcomes', async () =
   assert.match(seen.findLast(r => r.url === '/outcome').raw, /<textString>0.9<\/textString>/);
   assert.match(seen.findLast(r => r.url === '/outcome').raw, /opaque&lt;&amp;id/);
   assert.equal((await (await api('/api/consumers', undefined, 'GET')).json())[0].secret, undefined);
+});
+test('LTI 1.1 pox-message sends a signed custom message and reports clean output', async () => {
+  const send = async (path, extra = {}) => {
+    const { response } = await legacy({ lis_outcome_service_url: issuer + path });
+    assert.equal(response.status, 303);
+    const id = response.headers.get('location').split('/').pop();
+    return api(`/api/launches/${id}/actions`, { action: 'pox-message', messageType: 'fixture_message', ...extra });
+  };
+  let result = await (await send('/pox/empty', { messageBody: '<a>1&amp;2</a>' })).json();
+  assert.equal(result.success, true); assert.equal(result.clean, true); assert.deepEqual(result.problems, []);
+  assert.equal(result.messageType, 'fixture_message');
+  const raw = seen.findLast(r => r.url === '/pox/empty').raw;
+  assert.match(raw, /<imsx_POXBody><fixture_message><a>1&amp;2<\/a><\/fixture_message><\/imsx_POXBody>/);
+  result = await (await send('/pox/xml')).json();
+  assert.equal(result.clean, true);
+  result = await (await send('/pox/debug')).json();
+  assert.equal(result.success, true); assert.equal(result.clean, false);
+  assert.ok(result.problems.some(p => /HTML/.test(p)) && result.problems.some(p => /debugging/.test(p)));
+  result = await (await send('/pox/text')).json();
+  assert.equal(result.clean, false);
+  for (const bad of [{ messageType: 'bad name' }, { messageType: '1x' }, { messageType: 'xmlfoo' }, { messageBody: '<?pi?>' }, { messageBody: '<!--c-->' }, { serviceUrl: 'https://evil.example/pox' }]) {
+    assert.equal((await send('/pox/empty', bad)).status, 400, JSON.stringify(bad));
+  }
 });
 test('LTI 1.1 rejects wrong secret, stale timestamp and duplicate form keys', async () => {
   assert.equal((await legacy({}, true)).response.status, 400);
