@@ -5,6 +5,7 @@ import { Store } from './store.js';
 import { dynamicRegistration } from './registration.js';
 import { platformMode } from './platform.js';
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
+import { membersRequest } from './members.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
 
@@ -17,6 +18,8 @@ function page(res, title, content, status = 200) {
 }
 const field = (name, label, value = '', type = 'text') => `<label>${e(label)}<input name="${e(name)}" type="${e(type)}" value="${e(value)}"${type === 'number' ? ' step="any"' : ''} required></label>`;
 const select = (name, label, values, selected) => `<label>${e(label)}<select name="${e(name)}">${values.map(value => `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(value)}</option>`).join('')}</select></label>`;
+const optional = (name, label, type = 'text') => `<label>${e(label)}<input name="${e(name)}" type="${e(type)}"></label>`;
+const membersFields = select('source', 'Roster', ['context', 'link'], 'context') + '<label>Format<select name="format"><option value="">default (NRPS for context, LIS for link)</option><option value="nrps">NRPS 2.0</option><option value="lis">LIS v2</option></select></label>' + optional('role', 'Role filter (optional)') + optional('limit', 'Page size (optional)', 'number') + optional('rlid', 'Resource link id, rlid (optional)') + optional('membershipsUrl', 'Memberships URL (optional override)') + optional('pageUrl', 'Next page URL (optional)');
 const pretty = value => `<pre>${e(JSON.stringify(value, null, 2))}</pre>`;
 async function body(req) {
   let text = ''; let length = 0;
@@ -121,8 +124,9 @@ export function createHarness(options = {}) {
       const content = l.claims[LTI + 'custom']?.harness_content || l.claims.custom_harness_content || 'quiz';
       if (content === 'echo') controls += '<section><h2>Claims explorer</h2><p>This resource displays verified platform claims below.</p></section>';
       else controls += `<section><h2>Interactive test content</h2><p>What is 2 + 2?</p>${actionForm('answer', '<label>Your answer<input type="number" name="answer" required></label>', 'Check answer')}<p>Checking the answer records a local result. Send a score separately below.</p></section>`;
-      if (l.version === '1.3') controls += `<section><h2>Platform services</h2>${actionForm('lineitems', '', 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade'), 'Create line item')}${actionForm('members', '', 'Read roster')}${actionForm('results', '', 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>` + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score for launched user')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`;
+      if (l.version === '1.3') controls += `<section><h2>Platform services</h2>${actionForm('lineitems', '', 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade'), 'Create line item')}${actionForm('members', membersFields, 'Read roster')}${actionForm('results', '', 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>` + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score for launched user')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`;
       if (['1.3', '2.0'].includes(l.version)) controls += `<section><h2>Tool Settings</h2>${actionForm('settings-get', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Read settings')}${actionForm('settings-put', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings (key=value per line, or a JSON object)<textarea name="settings"></textarea></label><label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Write settings')}<p>${l.version === '2.0' ? 'Signed with the tool proxy shared secret. The proxy must have requested the settings services.' : 'Uses a bearer token with the toolsetting scope.'} The URL comes from the launch (system_setting_url, context_setting_url, link_setting_url) unless overridden.</p></section>`;
+      if (l.version === '1.1') controls += `<section><h2>Memberships</h2>${actionForm('members', membersFields, 'Read roster')}<p>Signed with the consumer secret. The URL comes from the launch (custom_context_memberships_url, custom_link_memberships_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section><section><h2>Service message</h2><p>Sends a signed POX message of any type, for example to reach a platform message-handler plugin, and reports whether the response is clean.</p>${actionForm('pox-message', field('messageType', 'Message type (XML element name)', 'fixture_message'), 'Send service message')}</section>`;
     }
     page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
@@ -164,6 +168,26 @@ export function createHarness(options = {}) {
     let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
     const result = { status: r.status, contentType: r.headers['content-type'] ?? null, response, url, level, method, success: r.status >= 200 && r.status < 300 };
     l.actions.push({ action: input.action, at: new Date().toISOString(), result }); store.save(); return result;
+  }
+  // Memberships client. LTI 1.3 launches use a bearer token; LTI 1.1 launches sign with the consumer secret.
+  async function membersAction(l, input) {
+    insist(['1.1', '1.3'].includes(l.version), 'Memberships needs an LTI 1.1 or 1.3 launch');
+    const oauth = l.version === '1.1';
+    const owner = oauth ? d.consumers.find(c => c.id === l.consumerId) : d.platforms.find(p => p.id === l.platformId);
+    insist(owner, oauth ? 'Consumer was removed' : 'Platform was removed');
+    const { pageUrl, accept, advertisedUrl, ...target } = membersRequest(l, input);
+    let url = target.url;
+    insist(owner.origins.includes(webURL(url).origin), 'Service origin is not registered');
+    if (pageUrl) {
+      insist(owner.origins.includes(webURL(pageUrl).origin), 'Page origin is not registered');
+      url = pageUrl;
+    }
+    const scope = oauth ? undefined : SCOPE.members;
+    const authorization = oauth ? oauthHeader('GET', url, owner.secret, owner.key, '') : `Bearer ${await accessToken(owner, [scope])}`;
+    const r = await request(url, { method: 'GET', headers: { Authorization: authorization, Accept: accept } }, owner.origins);
+    let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
+    const result = { request: { method: 'GET', url, scope, accept, advertisedUrl }, response: { status: r.status, headers: r.headers, body: response }, success: r.status >= 200 && r.status < 300 };
+    l.actions.push({ action: 'members', at: new Date().toISOString(), result }); store.save(); return result;
   }
   async function action(l, input) {
     const action = input.action;
@@ -221,14 +245,13 @@ export function createHarness(options = {}) {
       l.actions.push({ action, url, at: new Date().toISOString(), result }); store.save(); return result;
     }
     if (action === 'settings-get' || action === 'settings-put') return settingsAction(l, input);
+    if (action === 'members') return membersAction(l, input);
     insist(l.version === '1.3', 'This action requires LTI 1.3');
     const p = d.platforms.find(p => p.id === l.platformId);
     insist(p, 'Platform was removed');
     const ags = l.claims[AGS + 'endpoint'] || {};
-    const nrps = l.claims[NRPS + 'namesroleservice'] || {};
     let url, scope, method = 'GET', contentType, payload;
-    if (action === 'members') { url = nrps.context_memberships_url; scope = SCOPE.members; contentType = 'application/vnd.ims.lti-nrps.v2.membershipcontainer+json'; }
-    else if (action === 'lineitems') { url = ags.lineitems; scope = ags.scope?.includes(SCOPE.readonly) ? SCOPE.readonly : SCOPE.lineitem; contentType = 'application/vnd.ims.lis.v2.lineitemcontainer+json'; }
+    if (action === 'lineitems') { url = ags.lineitems; scope = ags.scope?.includes(SCOPE.readonly) ? SCOPE.readonly : SCOPE.lineitem; contentType = 'application/vnd.ims.lis.v2.lineitemcontainer+json'; }
     else if (action === 'create-lineitem') {
       url = ags.lineitems; scope = SCOPE.lineitem; method = 'POST'; contentType = 'application/vnd.ims.lis.v2.lineitem+json';
       payload = { scoreMaximum: 100, label: String(input.label || 'Harness grade').slice(0, 200), resourceId: 'harness-quiz', tag: 'harness', submissionReview: { url: launchURL, label: 'Review harness submission' } };
@@ -247,10 +270,10 @@ export function createHarness(options = {}) {
       const u = webURL(lineitem); u.pathname = u.pathname.replace(/\/$/, '') + (action === 'score' ? '/scores' : '/results'); url = u.href;
     } else insist(false, 'Unknown action');
     insist(url, 'Service was not advertised in this launch');
-    if (action !== 'members') insist(Array.isArray(ags.scope) && ags.scope.includes(scope), 'Required AGS scope not advertised', 403);
+    insist(Array.isArray(ags.scope) && ags.scope.includes(scope), 'Required AGS scope not advertised', 403);
     insist(p.origins.includes(webURL(url).origin), 'Service origin is not registered');
     if (input.pageUrl) {
-      insist(['members', 'lineitems', 'results'].includes(action), 'pageUrl is only supported for read actions');
+      insist(['lineitems', 'results'].includes(action), 'pageUrl is only supported for read actions');
       insist(p.origins.includes(webURL(input.pageUrl).origin), 'Page origin is not registered');
       url = input.pageUrl;
     }
