@@ -287,13 +287,28 @@ After the student has answered the deep-linked quiz:
    IDs, the learner's saved answer, and **This view is read-only**. There should be
    no answer/score controls. Review writes through the API must return 403.
 
+## Optional: read rosters
+
+Use **Read roster** in the launch inspector, or the `members` API action. You can
+pick the context or link roster, the format, a role filter, a page size and `rlid`.
+
+For link rosters, add this to the tool's **Custom parameters** in Moodle, then
+launch again:
+
+```text
+link_memberships_url=$LtiLink.memberships.url
+```
+
+This works for LTI 1.3 and LTI 1.1 tools. See [Memberships](docs/api.md#memberships).
+
 ## Optional: LTI 1.1 and automated checks
 
 For LTI 1.1, first register a consumer in the harness `/admin` page with a chosen
 key and shared secret. Include Moodle's origin in **Trusted outcome service origins**.
 Create a separate Moodle tool using **LTI 1.0/1.1**, the same key/secret and
 `PUBLIC_URL/lti/launch`; enable grade acceptance. Launch its activity as student,
-use **Send outcome grade**, and verify the actual grade in Moodle. The LTI 1.3
+use **Send outcome grade**, and verify the actual grade in Moodle. To read
+rosters over LTI 1.1, also enable membership access on that tool. The LTI 1.3
 platform registration does not replace this consumer registration.
 
 After a real learner browser launch, copy its launch ID from `/session/<id>`:
@@ -392,6 +407,7 @@ service not offered, bad signature) are recorded in the
 | LTI 1.3 | OIDC, RS256 verification, issuer/client/deployment/target checks, one-use state/nonce |
 | Deep Linking 2.0 | Single-resource signed response, preserved data and grade line item |
 | AGS 2.0 / NRPS 2.0 | Read/create line items, send scores/read results, read memberships; pagination via API |
+| Memberships | Context and link rosters, NRPS 2.0 or LIS v2 format, role filter, page size and `rlid`; LTI 1.3 (bearer token) and LTI 1.1 (OAuth signed) |
 | Submission Review | Matching local learner answers, preserved for_user, read-only view |
 | LTI 2.0 registration | The harness acts as the LTI 2.0 tool provider for Moodle's *Manage external tool registrations*; fetches the consumer profile, posts a tool proxy with configurable services (e.g. unknown ones to reproduce MDL-90477), captures the platform's response; verifies LTI 2.0 launches signed with the proxy secret; Tool Settings client (system, context and link settings) for 2.0 proxies and 1.3 tools |
 | Platform mode | Harness as LTI 1.3 platform: resource link and Deep Linking launches to a tool, configurable claims, verified Deep Linking responses |

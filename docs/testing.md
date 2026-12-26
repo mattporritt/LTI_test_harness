@@ -147,6 +147,22 @@ Requirements and gotchas:
 
 The results recorded on Moodle main are in the [validation record](lti2-launch-settings-validation.md).
 
+## Memberships
+
+`npm test` covers these in `test/members.test.js`: context and link rosters, both
+formats, role, page size, `rlid`, next pages, LTI 1.1 signatures and refusals.
+Against a real Moodle:
+
+1. Create an LTI 1.3 tool and an LTI 1.1 tool for the harness. Enable membership
+   access on both and add the custom parameter
+   `link_memberships_url=$LtiLink.memberships.url`.
+2. Enrol a teacher and two students. Restrict one activity to a group that has
+   only one of the students.
+3. Launch as the teacher. In **Read roster**, read the context and link rosters.
+   Compare the users with Moodle's participants list.
+4. Try `role` `Instructor` and `Learner`, `limit` `1` and then the next page URL,
+   and `rlid` with a valid id, `999999` and `abc`.
+
 ## Platform mode
 
 `npm test` includes `test/platform.test.js`, which runs the harness as a platform
