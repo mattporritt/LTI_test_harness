@@ -57,6 +57,7 @@ before(async () => {
       const auth = oauthParams(req.headers.authorization);
       if (auth.get('oauth_signature') !== oauthSignature(req.method, issuer + req.url, auth, 'shared-secret') || auth.get('oauth_body_hash') !== createHash('sha1').update(raw).digest('base64')) { res.writeHead(401); return res.end(JSON.stringify({ error: 'bad signature' })); }
     } else if (req.headers.authorization !== 'Bearer service-token') { res.writeHead(401); return res.end('{}'); }
+    if (url.pathname === '/echo') { res.setHeader('Set-Cookie', 'session=abcdefgh12345678'); res.writeHead(500); return res.end(JSON.stringify({ page: `HTTP_AUTHORIZATION ${req.headers.authorization} ${decodeURIComponent(req.headers.authorization)}` })); }
     if (url.pathname === '/redirect') { res.writeHead(302, { Location: issuer + '/members' }); return res.end(); }
     // Like Moodle, the link endpoint offers only the LIS format.
     if (url.pathname.startsWith('/links/') && req.headers.accept !== LIS_TYPE) { res.writeHead(400); return res.end(JSON.stringify({ error: 'No handler found' })); }
@@ -174,6 +175,30 @@ test('the UI form reads a roster with blank options', async () => {
     assert.equal(r.status, 200);
     assert.match(await r.text(), /&quot;success&quot;: true/);
   }
+});
+
+test('credentials a platform repeats are redacted unless that is turned off', async () => {
+  const echo = issuer + '/echo';
+  for (const launch of [launch13, launch11]) {
+    const id = await launch();
+    const result = await (await members(id, { membershipsUrl: echo })).json();
+    assert.equal(result.response.status, 500);
+    assert.match(result.response.body.page, /\[redacted\]/);
+    assert.equal(result.response.headers['set-cookie'], '[redacted]');
+    const sent = seen.at(-1).auth;
+    const value = sent.startsWith('Bearer ') ? sent.slice(7) : sent.match(/oauth_signature="([^"]*)"/)[1];
+    for (const secretValue of [value, decodeURIComponent(value)]) assert.ok(!JSON.stringify(harness.store.data.launches).includes(secretValue));
+  }
+  const id = await launch13();
+  await close(harness.server);
+  const redacting = harness;
+  harness = createHarness({ baseUrl: base, token: secret, dataDir: temp, redactCredentials: false });
+  const listenAt = server => new Promise(resolve => server.listen(Number(new URL(base).port), '127.0.0.1', resolve));
+  await listenAt(harness.server);
+  try {
+    const result = await (await members(id, { membershipsUrl: echo })).json();
+    assert.match(result.response.body.page, /Bearer service-token/);
+  } finally { await close(harness.server); harness = redacting; await listenAt(harness.server); }
 });
 
 test('a state file written before this change loads and reads a roster', async () => {

@@ -6,6 +6,7 @@ import { dynamicRegistration } from './registration.js';
 import { platformMode } from './platform.js';
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
 import { membersRequest } from './members.js';
+import { redactResponse } from './redact.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
 
@@ -45,6 +46,9 @@ export function createHarness(options = {}) {
   const launchURL = `${base}/lti/launch`;
   const allowNumericResourceLinkId = options.allowNumericResourceLinkId ?? process.env.ALLOW_NUMERIC_RESOURCE_LINK_ID === 'true';
 
+  // On unless explicitly turned off, for debugging what a platform really echoed.
+  const redact = options.redactCredentials ?? process.env.REDACT_CREDENTIALS !== 'false';
+
   // Private Docker networks and local HTTP are deliberately allowed for test platforms.
   // Every outbound origin must first be trusted by an authenticated operator.
   async function request(url, init = {}, origins) {
@@ -55,7 +59,8 @@ export function createHarness(options = {}) {
     if (result.body) for await (const chunk of result.body) { size += chunk.length; insist(size <= 2 * 1024 * 1024, 'Upstream response too large', 502); chunks.push(chunk); }
     const text = Buffer.concat(chunks).toString();
     insist(result.status < 300 || result.status >= 400, `Upstream redirect refused (${result.status}); stored URLs must remain usable`, 502);
-    return { status: result.status, headers: Object.fromEntries(result.headers), body: text };
+    const response = { status: result.status, headers: Object.fromEntries(result.headers), body: text };
+    return redact ? redactResponse(response, init) : response;
   }
   async function requestJSON(url, init, origins) {
     const r = await request(url, init, origins);

@@ -434,6 +434,7 @@ selection, Tool Settings, full AGS CRUD and Asset Processor are not implemented.
 | `DATA_DIR` | `/data` in Docker, `./data` on host |
 | `NODE_EXTRA_CA_CERTS` | Optional path to public CA certificate for private platforms |
 | `ALLOW_NUMERIC_RESOURCE_LINK_ID` | `false`; explicit development-branch compatibility |
+| `REDACT_CREDENTIALS` | `true`; hides the harness's own tokens, signatures and secrets if a platform response repeats them |
 
 Preserve `/data` across container replacements and Moodle upgrades. It contains
 keys, registrations and captures; one process/replica may use each volume. The

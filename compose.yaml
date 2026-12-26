@@ -8,6 +8,7 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       HARNESS_TOKEN: ${HARNESS_TOKEN:?Set HARNESS_TOKEN in .env (at least 16 characters)}
       ALLOW_NUMERIC_RESOURCE_LINK_ID: ${ALLOW_NUMERIC_RESOURCE_LINK_ID:-false}
+      REDACT_CREDENTIALS: ${REDACT_CREDENTIALS:-true}
     volumes:
       - tool-data:/data
     init: true

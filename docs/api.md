@@ -236,6 +236,19 @@ LTI 1.3, `scope`. A platform refusal is returned with `success:false`. The next
 page is in the `Link` response header (NRPS) or in `nextPage` in the body (some
 LIS v2 platforms). A platform may not keep `role` in that URL.
 
+## Redacted responses
+
+A platform error or debug page can repeat the request it received. Before the
+harness shows or saves a response, it replaces the credentials it sent in that
+request with `[redacted]`: the bearer token, OAuth signature, client assertion
+and tool proxy secret. It also hides `Set-Cookie` values. The rest of the
+response is unchanged.
+
+Set `REDACT_CREDENTIALS=false` only when you must see exactly what the platform
+sent back. Those values are then saved in the data volume and shown in the UI
+and API. Use a throwaway site and delete the launches afterwards. Responses
+already saved are not changed by this setting.
+
 ## Stored-URL migration regression
 
 1. On the old LMS version, launch, create a line item, and save the launch ID and
