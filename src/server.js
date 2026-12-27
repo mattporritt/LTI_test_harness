@@ -7,6 +7,7 @@ import { platformMode } from './platform.js';
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
 import { membersRequest } from './members.js';
 import { redactResponse } from './redact.js';
+import { SELECTION_REQUEST, checkSelectionRequest, selectionResponse } from './content-item.js';
 import { LINEITEM_TYPE, UPDATE_FIELDS, scopeOverride, filteredURL, newLineitemIds, lineitemChanges, omissionObservation } from './ags.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
@@ -108,7 +109,7 @@ export function createHarness(options = {}) {
   const dynamic = dynamicRegistration({ base, request, platformData, platforms: d.platforms, save: () => store.save() });
   const lti2 = lti2Registration({ base, request, registrations: d.lti2, replays: d.replays, save: () => store.save() });
   function registration() {
-    return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, lti2_registrations: `${base}/api/lti2/registrations`, initiate_login_uri: `${base}/lti/login`, redirect_uris: [launchURL], jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: launchURL, messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
+    return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, lti2_registrations: `${base}/api/lti2/registrations`, initiate_login_uri: `${base}/lti/login`, redirect_uris: [launchURL], jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: launchURL, messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.1 content selection (Content-Item 1.0)', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
   }
   function adminPage(res) {
     page(res, 'Tool administration', `<p>Register a platform, then copy these tool endpoints into its external-tool configuration. Use this service only with test accounts.</p><section><h2>Tool endpoints</h2>${pretty(registration())}</section>
@@ -123,7 +124,7 @@ export function createHarness(options = {}) {
   function sessionPage(res, l, result = '') {
     const actionForm = (action, fields, label) => `<form method="post" action="/session/${e(l.id)}/actions"><input type="hidden" name="action" value="${e(action)}">${fields}<button>${e(label)}</button></form>`;
     let controls = '';
-    if (l.messageType === 'LtiDeepLinkingRequest') controls += `<section><h2>Select test content</h2>${actionForm('deep-link', '<label>Content<select name="content"><option value="echo">Claims explorer</option><option value="quiz">One-question quiz</option></select></label><label>Title<input name="title" value="Harness activity" required></label>', 'Select content and prepare return')}</section>`;
+    if (['LtiDeepLinkingRequest', SELECTION_REQUEST].includes(l.messageType)) controls += `<section><h2>Select test content</h2>${actionForm('deep-link', '<label>Content<select name="content"><option value="echo">Claims explorer</option><option value="quiz">One-question quiz</option></select></label><label>Title<input name="title" value="Harness activity" required></label>', 'Select content and prepare return')}</section>`;
     else if (l.messageType === 'LtiSubmissionReviewRequest') {
       const user = l.claims[LTI + 'for_user'].user_id;
       const resource = l.claims[LTI + 'resource_link']?.id;
@@ -222,6 +223,7 @@ export function createHarness(options = {}) {
   }
   async function action(l, input) {
     const action = input.action;
+    insist(l.messageType !== SELECTION_REQUEST || action === 'deep-link', 'Choose content first; a content selection launch has no other actions');
     insist(l.messageType !== 'LtiSubmissionReviewRequest' || ['members', 'lineitems', 'lineitem', 'results'].includes(action), 'Submission review is read-only in this harness', 403);
     if (action === 'answer') {
       insist(l.messageType !== 'LtiDeepLinkingRequest', 'Choose content before answering');
@@ -230,13 +232,21 @@ export function createHarness(options = {}) {
       l.actions.push({ action, at: new Date().toISOString(), result }); store.save(); return result;
     }
     if (action === 'deep-link') {
+      insist(['echo', 'quiz'].includes(input.content || 'echo'), 'Unknown content');
+      const title = String(input.title || 'Harness activity').slice(0, 200);
+      if (l.version === '1.1' && l.messageType === SELECTION_REQUEST) {
+        const consumer = d.consumers.find(c => c.id === l.consumerId);
+        insist(consumer, 'Consumer was removed');
+        const result = selectionResponse({ request: l.claims, consumer, title, content: input.content || 'echo', launchURL });
+        // The signed fields go to the browser or API caller only; history keeps what was selected.
+        l.actions.push({ action, at: new Date().toISOString(), result: { url: result.url, contentItems: result.contentItems } }); store.save(); return result;
+      }
       insist(l.version === '1.3' && l.messageType === 'LtiDeepLinkingRequest', 'Not a Deep Linking launch');
       const p = d.platforms.find(p => p.id === l.platformId);
       insist(p, 'Platform was removed');
       const settings = l.claims[DL + 'deep_linking_settings'];
       insist(settings?.accept_types?.includes('ltiResourceLink'), 'Platform does not accept ltiResourceLink');
-      insist(['echo', 'quiz'].includes(input.content || 'echo'), 'Unknown content');
-      const claims = { iss: p.clientId, aud: p.issuer, iat: now(), exp: now() + 300, nonce: randomUUID(), [LTI + 'deployment_id']: l.claims[LTI + 'deployment_id'], [LTI + 'message_type']: 'LtiDeepLinkingResponse', [LTI + 'version']: '1.3.0', [DL + 'content_items']: [{ type: 'ltiResourceLink', title: String(input.title || 'Harness activity').slice(0, 200), url: launchURL, custom: { harness_content: input.content || 'echo' }, lineItem: { scoreMaximum: 100, label: 'Harness grade', resourceId: 'harness-quiz', tag: 'harness', submissionReview: { url: launchURL, label: 'Review harness submission' } } }] };
+      const claims = { iss: p.clientId, aud: p.issuer, iat: now(), exp: now() + 300, nonce: randomUUID(), [LTI + 'deployment_id']: l.claims[LTI + 'deployment_id'], [LTI + 'message_type']: 'LtiDeepLinkingResponse', [LTI + 'version']: '1.3.0', [DL + 'content_items']: [{ type: 'ltiResourceLink', title, url: launchURL, custom: { harness_content: input.content || 'echo' }, lineItem: { scoreMaximum: 100, label: 'Harness grade', resourceId: 'harness-quiz', tag: 'harness', submissionReview: { url: launchURL, label: 'Review harness submission' } } }] };
       if (settings.accept_lineitem === false) delete claims[DL + 'content_items'][0].lineItem;
       if (settings.data !== undefined) claims[DL + 'data'] = settings.data;
       const target = webURL(settings.deep_link_return_url);
@@ -491,12 +501,14 @@ export function createHarness(options = {}) {
           // LTI 2.0 launches are signed like 1.1 launches, with the tool proxy guid and shared secret.
           const consumer = proxy ? { id: proxy.id, secret: proxy.sharedSecret } : d.consumers.find(c => c.key === input.oauth_consumer_key);
           insist(consumer, input.lti_version === 'LTI-2p0' ? 'Unknown tool proxy' : 'Unknown consumer');
-          insist(input.lti_message_type === 'basic-lti-launch-request' && (proxy ? input.lti_version === 'LTI-2p0' : input.lti_version === 'LTI-1p0'), 'Unsupported LTI 1.1 or 2.0 message');
-          insist(input.resource_link_id && input.oauth_nonce && input.oauth_signature_method === 'HMAC-SHA1' && (!input.oauth_version || input.oauth_version === '1.0'), 'Missing launch fields or unsupported signature');
+          const selection = !proxy && input.lti_message_type === SELECTION_REQUEST;
+          insist((selection || input.lti_message_type === 'basic-lti-launch-request') && (proxy ? input.lti_version === 'LTI-2p0' : input.lti_version === 'LTI-1p0'), 'Unsupported LTI 1.1 or 2.0 message');
+          insist((selection || input.resource_link_id) && input.oauth_nonce && input.oauth_signature_method === 'HMAC-SHA1' && (!input.oauth_version || input.oauth_version === '1.0'), 'Missing launch fields or unsupported signature');
           insist(/^\d+$/.test(input.oauth_timestamp || '') && Math.abs(now() - Number(input.oauth_timestamp)) <= 300, 'OAuth timestamp outside allowed window');
           const replay = `oauth:${consumer.id}:${input.oauth_nonce}`;
           insist(!d.replays[replay], 'Replayed OAuth nonce');
           insist(equal(input.oauth_signature, oauthSignature('POST', base + req.url, Object.entries(input), consumer.secret)), 'Invalid OAuth signature');
+          if (selection) checkSelectionRequest(input);
           d.replays[replay] = Date.now() + 10 * 60 * 1000;
           const { oauth_signature, ...claims } = input;
           l = store.addLaunch(proxy ? { version: '2.0', registrationId: proxy.id, messageType: input.lti_message_type, claims } : { version: '1.1', consumerId: consumer.id, messageType: input.lti_message_type, claims });
@@ -512,7 +524,8 @@ export function createHarness(options = {}) {
           // In the update form a blank field means "keep the current value".
           if (input.action === 'update-lineitem') for (const name of UPDATE_FIELDS) if (input[name] === '') delete input[name];
           const result = await action(l, input);
-          return sessionPage(res, l, result.JWT ? formPost(result.url, { JWT: result.JWT }) + pretty(result.claims) : pretty(result));
+          const returnForm = result.JWT ? formPost(result.url, { JWT: result.JWT }) + pretty(result.claims) : result.fields ? formPost(result.url, result.fields) + pretty(result.contentItems) : null;
+          return sessionPage(res, l, returnForm ?? pretty(result));
         }
       }
       insist(false, 'Not found', 404);
