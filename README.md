@@ -242,7 +242,7 @@ actual teacher account. Keep student testing in a separate browser profile/conte
 1. In the student's harness launch, enter score `83`, maximum `100`, score mode
    `value`, activity progress `Completed` and grading progress `FullyGraded`.
 2. Keep **Line item URL** set to the activity's advertised URL and leave timestamp
-   empty. Click **Send score for launched user**.
+   empty. Leave **User id** blank and click **Send score**.
 3. Expect an action result with `success: true` and a successful platform response.
    In Moodle, open that student's **Grades → User report**. Expect `83.00` for
    this activity. A successful HTTP response alone is not the gradebook check.
@@ -250,6 +250,10 @@ actual teacher account. Keep student testing in a separate browser profile/conte
    for that student's user ID with score `83`.
 5. Click **Read roster** and **Read line items**. Expect `success: true`, enrolled
    users including the learner, and the advertised grade collection.
+
+**Read one line item**, **Update line item** and **Delete line item** work on the
+**Line item URL** shown in each form. **Read line items** can filter by resource link
+id, resource id and tag. See [line items in the API guide](docs/api.md#line-items).
 
 **Create line item** deliberately adds another grade column and makes it the
 session's default target. Test it after the activity-grade checks, or explicitly
@@ -406,7 +410,7 @@ service not offered, bad signature) are recorded in the
 | Dynamic registration | New LTI 1.3 clients, discovered endpoints, automatic deployment storage, scoped one-use links |
 | LTI 1.3 | OIDC, RS256 verification, issuer/client/deployment/target checks, one-use state/nonce |
 | Deep Linking 2.0 | Single-resource signed response, preserved data and grade line item |
-| AGS 2.0 / NRPS 2.0 | Read/create line items, send scores/read results, read memberships; pagination via API |
+| AGS 2.0 / NRPS 2.0 | Create, read, update, delete and filter line items, send scores for any user, read results, read memberships; pagination via API |
 | Memberships | Context and link rosters, NRPS 2.0 or LIS v2 format, role filter, page size and `rlid`; LTI 1.3 (bearer token) and LTI 1.1 (OAuth signed) |
 | Submission Review | Matching local learner answers, preserved for_user, read-only view |
 | LTI 2.0 registration | The harness acts as the LTI 2.0 tool provider for Moodle's *Manage external tool registrations*; fetches the consumer profile, posts a tool proxy with configurable services (e.g. unknown ones to reproduce MDL-90477), captures the platform's response; verifies LTI 2.0 launches signed with the proxy secret; Tool Settings client (system, context and link settings) for 2.0 proxies and 1.3 tools |
@@ -421,7 +425,7 @@ core_ltix failures. MDL-89973 remains reproducible on main. Fresh-install result
 not prove stored-URL migration, backup/restore, course copy or mobile interoperability.
 Platform mode was exercised against Moodle's tool side; see its
 [validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 re-registration and other 2.0 services (registration, launches and Tool Settings are supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), registration updates, legacy Content-Item
-selection, Tool Settings, full AGS CRUD and Asset Processor are not implemented.
+selection and Asset Processor are not implemented.
 
 ## Configuration, persistence and development
 

@@ -7,6 +7,7 @@ import { platformMode } from './platform.js';
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
 import { membersRequest } from './members.js';
 import { redactResponse } from './redact.js';
+import { LINEITEM_TYPE, UPDATE_FIELDS, scopeOverride, filteredURL, newLineitemIds, lineitemChanges, omissionObservation } from './ags.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
 
@@ -21,6 +22,9 @@ const field = (name, label, value = '', type = 'text') => `<label>${e(label)}<in
 const select = (name, label, values, selected) => `<label>${e(label)}<select name="${e(name)}">${values.map(value => `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(value)}</option>`).join('')}</select></label>`;
 const optional = (name, label, type = 'text') => `<label>${e(label)}<input name="${e(name)}" type="${e(type)}"></label>`;
 const membersFields = select('source', 'Roster', ['context', 'link'], 'context') + '<label>Format<select name="format"><option value="">default (NRPS for context, LIS for link)</option><option value="nrps">NRPS 2.0</option><option value="lis">LIS v2</option></select></label>' + optional('role', 'Role filter (optional)') + optional('limit', 'Page size (optional)', 'number') + optional('rlid', 'Resource link id, rlid (optional)') + optional('membershipsUrl', 'Memberships URL (optional override)') + optional('pageUrl', 'Next page URL (optional)');
+const scopeField = '<label>Token scope (test override)<select name="scope"><option value="">default</option>' + Object.values(SCOPE).map(scope => `<option value="${e(scope)}">${e(scope.split('/scope/')[1])}</option>`).join('') + '</select></label>';
+const filterFields = optional('resourceLinkId', 'Filter by resource link id (optional)') + optional('resourceId', 'Filter by resource id (optional)') + optional('tag', 'Filter by tag (optional)') + optional('limit', 'Page size (optional)', 'number') + optional('pageUrl', 'Next page URL (optional)');
+const updateFields = optional('label', 'New label (blank keeps it)') + '<label>New score maximum (blank keeps it)<input name="scoreMaximum" type="number" step="any"></label>' + optional('resourceId', 'New resource id (blank keeps it)') + optional('tag', 'New tag (blank keeps it)') + optional('omitFields', 'Omit these fields from the PUT (test only, comma separated)');
 const pretty = value => `<pre>${e(JSON.stringify(value, null, 2))}</pre>`;
 async function body(req) {
   let text = ''; let length = 0;
@@ -129,20 +133,42 @@ export function createHarness(options = {}) {
       const content = l.claims[LTI + 'custom']?.harness_content || l.claims.custom_harness_content || 'quiz';
       if (content === 'echo') controls += '<section><h2>Claims explorer</h2><p>This resource displays verified platform claims below.</p></section>';
       else controls += `<section><h2>Interactive test content</h2><p>What is 2 + 2?</p>${actionForm('answer', '<label>Your answer<input type="number" name="answer" required></label>', 'Check answer')}<p>Checking the answer records a local result. Send a score separately below.</p></section>`;
-      if (l.version === '1.3') controls += `<section><h2>Platform services</h2>${actionForm('lineitems', '', 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade'), 'Create line item')}${actionForm('members', membersFields, 'Read roster')}${actionForm('results', '', 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>` + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score for launched user')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`;
+      if (l.version === '1.3') { const itemURL = `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>`; controls += `<section><h2>Platform services</h2>${actionForm('lineitems', filterFields + scopeField, 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade') + '<label>Resource id (blank leaves it out)<input name="resourceId" value="harness-quiz"></label><label>Tag (blank leaves it out)<input name="tag" value="harness"></label>' + scopeField, 'Create line item')}${actionForm('lineitem', itemURL + scopeField, 'Read one line item')}${actionForm('update-lineitem', itemURL + updateFields + scopeField, 'Update line item')}${actionForm('delete-lineitem', itemURL + scopeField, 'Delete line item')}${actionForm('members', membersFields, 'Read roster')}${actionForm('results', itemURL + scopeField, 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + itemURL + optional('userId', 'User id (blank uses the launched user)') + scopeField + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`; }
       if (['1.3', '2.0'].includes(l.version)) controls += `<section><h2>Tool Settings</h2>${actionForm('settings-get', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Read settings')}${actionForm('settings-put', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings (key=value per line, or a JSON object)<textarea name="settings"></textarea></label><label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Write settings')}<p>${l.version === '2.0' ? 'Signed with the tool proxy shared secret. The proxy must have requested the settings services.' : 'Uses a bearer token with the toolsetting scope.'} The URL comes from the launch (system_setting_url, context_setting_url, link_setting_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Memberships</h2>${actionForm('members', membersFields, 'Read roster')}<p>Signed with the consumer secret. The URL comes from the launch (custom_context_memberships_url, custom_link_memberships_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section><section><h2>Service message</h2><p>Sends a signed POX message of any type, for example to reach a platform message-handler plugin, and reports whether the response is clean.</p>${actionForm('pox-message', field('messageType', 'Message type (XML element name)', 'fixture_message'), 'Send service message')}</section>`;
     }
     page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
   }
-  async function accessToken(p, scopes) {
+  function tokenRequest(p, scopes) {
     const assertion = jwtSign({ iss: p.clientId, sub: p.clientId, aud: p.tokenUrl, iat: now(), exp: now() + 60, jti: randomUUID() }, d.privateKey, d.kid);
     const form = new URLSearchParams({ grant_type: 'client_credentials', client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: assertion, scope: scopes.join(' ') });
-    const r = await requestJSON(p.tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() }, p.origins);
+    return request(p.tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() }, p.origins);
+  }
+  function tokenResponse(response) {
+    insist(response.status >= 200 && response.status < 300, `Upstream HTTP ${response.status}: ${response.body.slice(0, 500)}`, 502);
+    let r; try { r = JSON.parse(response.body); } catch { insist(false, 'Upstream returned invalid JSON', 502); }
     insist(typeof r.access_token === 'string' && r.token_type?.toLowerCase() === 'bearer', 'Invalid platform token response', 502);
+    return r;
+  }
+  async function accessToken(p, scopes) {
+    const r = tokenResponse(await tokenRequest(p, scopes));
     if (r.scope) insist(scopes.every(s => r.scope.split(' ').includes(s)), 'Platform did not grant requested scope', 403);
     return r.access_token;
+  }
+  const parsed = r => { let data; try { data = JSON.parse(r.body); } catch { data = r.body; } return { status: r.status, headers: r.headers, body: data }; };
+  const ok = r => r.status >= 200 && r.status < 300;
+  // One AGS service call. With an overridden scope, a token refusal is the platform's result, not a harness error.
+  async function agsCall(p, { method, url, type, payload, scopes, override }) {
+    let access; let tokenScope; let response;
+    if (override) {
+      const token = await tokenRequest(p, override);
+      if (!ok(token)) response = { stage: 'token', ...parsed(token) };
+      else ({ access_token: access, scope: tokenScope } = tokenResponse(token));
+    } else access = await accessToken(p, scopes);
+    const sent = { method, url, scope: (override || scopes).join(' '), ...(tokenScope === undefined ? {} : { tokenScope }), body: payload };
+    response ??= parsed(await request(url, { method, headers: { Authorization: `Bearer ${access}`, Accept: type, ...(payload ? { 'Content-Type': type } : {}) }, ...(payload ? { body: JSON.stringify(payload) } : {}) }, p.origins));
+    return { request: sent, response, success: response.stage !== 'token' && ok(response) };
   }
   // Tool Settings client. LTI 2.0 launches sign with the tool proxy secret; LTI 1.3 launches use a
   // bearer token with the toolsetting scope (this is also the path for tools without a tool proxy).
@@ -196,7 +222,7 @@ export function createHarness(options = {}) {
   }
   async function action(l, input) {
     const action = input.action;
-    insist(l.messageType !== 'LtiSubmissionReviewRequest' || ['members', 'lineitems', 'results'].includes(action), 'Submission review is read-only in this harness', 403);
+    insist(l.messageType !== 'LtiSubmissionReviewRequest' || ['members', 'lineitems', 'lineitem', 'results'].includes(action), 'Submission review is read-only in this harness', 403);
     if (action === 'answer') {
       insist(l.messageType !== 'LtiDeepLinkingRequest', 'Choose content before answering');
       insist(input.answer !== undefined && String(input.answer).trim() !== '', 'Answer required');
@@ -251,45 +277,76 @@ export function createHarness(options = {}) {
     }
     if (action === 'settings-get' || action === 'settings-put') return settingsAction(l, input);
     if (action === 'members') return membersAction(l, input);
+    return agsAction(l, input);
+  }
+  // Assignment and Grade Services. Advertised and stored URLs are used verbatim, including legacy paths.
+  async function agsAction(l, input) {
+    const action = input.action;
     insist(l.version === '1.3', 'This action requires LTI 1.3');
     const p = d.platforms.find(p => p.id === l.platformId);
     insist(p, 'Platform was removed');
     const ags = l.claims[AGS + 'endpoint'] || {};
-    let url, scope, method = 'GET', contentType, payload;
-    if (action === 'lineitems') { url = ags.lineitems; scope = ags.scope?.includes(SCOPE.readonly) ? SCOPE.readonly : SCOPE.lineitem; contentType = 'application/vnd.ims.lis.v2.lineitemcontainer+json'; }
+    const read = ags.scope?.includes(SCOPE.readonly) ? SCOPE.readonly : SCOPE.lineitem;
+    const lineitem = input.lineitemUrl || l.lineitemUrl || ags.lineitem;
+    const needLineitem = () => insist(lineitem, 'No line item URL; create one or supply lineitemUrl');
+    let url, scope, method = 'GET', type = LINEITEM_TYPE, payload, update;
+    if (action === 'lineitems') { url = ags.lineitems; scope = read; type = 'application/vnd.ims.lis.v2.lineitemcontainer+json'; if (url) url = filteredURL(url, input); }
     else if (action === 'create-lineitem') {
-      url = ags.lineitems; scope = SCOPE.lineitem; method = 'POST'; contentType = 'application/vnd.ims.lis.v2.lineitem+json';
-      payload = { scoreMaximum: 100, label: String(input.label || 'Harness grade').slice(0, 200), resourceId: 'harness-quiz', tag: 'harness', submissionReview: { url: launchURL, label: 'Review harness submission' } };
+      url = ags.lineitems; scope = SCOPE.lineitem; method = 'POST';
+      payload = { scoreMaximum: 100, label: String(input.label || 'Harness grade').slice(0, 200), ...newLineitemIds(input), submissionReview: { url: launchURL, label: 'Review harness submission' } };
       if (Object.hasOwn(input, 'resourceLinkId')) {
         insist(input.resourceLinkId === null || (typeof input.resourceLinkId === 'string' && input.resourceLinkId.length > 0), 'resourceLinkId must be a non-empty string or null');
         if (input.resourceLinkId !== null) payload.resourceLinkId = input.resourceLinkId;
       } else if (l.claims[LTI + 'resource_link']?.id) payload.resourceLinkId = l.claims[LTI + 'resource_link'].id;
+    } else if (['lineitem', 'update-lineitem', 'delete-lineitem'].includes(action)) {
+      needLineitem(); url = lineitem;
+      if (action === 'lineitem') scope = read;
+      else { scope = SCOPE.lineitem; method = action === 'update-lineitem' ? 'PUT' : 'DELETE'; }
+      if (action === 'update-lineitem') update = lineitemChanges(input);
     } else if (['score', 'results'].includes(action)) {
-      // Use the stored/advertised URL verbatim, preserving legacy paths and query strings.
-      const lineitem = input.lineitemUrl || l.lineitemUrl || ags.lineitem;
-      insist(lineitem, 'No line item URL; create one or supply lineitemUrl');
+      needLineitem();
       if (action === 'score') {
-        scope = SCOPE.score; method = 'POST'; contentType = 'application/vnd.ims.lis.v1.score+json';
-        payload = scorePayload(input, l.claims.sub);
-      } else { scope = SCOPE.result; contentType = 'application/vnd.ims.lis.v2.resultcontainer+json'; }
+        const userId = input.userId === undefined || input.userId === null || input.userId === '' ? l.claims.sub : input.userId;
+        insist(userId === undefined || typeof userId === 'string', 'userId must be a string');
+        scope = SCOPE.score; method = 'POST'; type = 'application/vnd.ims.lis.v1.score+json';
+        payload = scorePayload(input, userId);
+      } else { scope = SCOPE.result; type = 'application/vnd.ims.lis.v2.resultcontainer+json'; }
       const u = webURL(lineitem); u.pathname = u.pathname.replace(/\/$/, '') + (action === 'score' ? '/scores' : '/results'); url = u.href;
     } else insist(false, 'Unknown action');
     insist(url, 'Service was not advertised in this launch');
-    insist(Array.isArray(ags.scope) && ags.scope.includes(scope), 'Required AGS scope not advertised', 403);
+    // An overridden scope is a deliberate test, so the advertised list does not apply to it.
+    const override = scopeOverride(input);
+    const advertised = name => Array.isArray(ags.scope) && ags.scope.includes(name);
+    insist(override || advertised(scope), 'Required AGS scope not advertised', 403);
     insist(p.origins.includes(webURL(url).origin), 'Service origin is not registered');
     if (input.pageUrl) {
       insist(['lineitems', 'results'].includes(action), 'pageUrl is only supported for read actions');
       insist(p.origins.includes(webURL(input.pageUrl).origin), 'Page origin is not registered');
       url = input.pageUrl;
     }
-    const access = await accessToken(p, [scope]);
-    const r = await request(url, { method, headers: { Authorization: `Bearer ${access}`, Accept: contentType, ...(payload ? { 'Content-Type': contentType } : {}) }, ...(payload ? { body: JSON.stringify(payload) } : {}) }, p.origins);
-    let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
-    if (action === 'create-lineitem' && r.status >= 200 && r.status < 300 && response?.id) {
-      insist(p.origins.includes(webURL(response.id).origin), 'Returned line item origin is not registered'); l.lineitemUrl = response.id;
+    const call = { method, url, type, payload, scopes: [scope], override };
+    let result;
+    if (update) {
+      insist(advertised(read), 'Required AGS scope not advertised', 403);
+      result = await updateLineitem(p, call, { ...call, method: 'GET', scopes: [read], override: undefined }, update);
+    } else result = await agsCall(p, call);
+    if (action === 'create-lineitem' && result.success && result.response.body?.id) {
+      insist(p.origins.includes(webURL(result.response.body.id).origin), 'Returned line item origin is not registered'); l.lineitemUrl = result.response.body.id;
     }
-    const result = { request: { method, url, scope, body: payload }, response: { status: r.status, headers: r.headers, body: response }, success: r.status >= 200 && r.status < 300 };
     l.actions.push({ action, at: new Date().toISOString(), result }); store.save(); return result;
+  }
+  // AGS replaces the whole line item on PUT: read it, change only what was asked, then read it back.
+  async function updateLineitem(p, put, get, { changes, omit }) {
+    const before = await agsCall(p, get);
+    const item = before.response.body;
+    if (!before.success || !item || typeof item !== 'object' || Array.isArray(item)) return { stage: 'before', before, success: false };
+    const payload = { ...item, ...changes };
+    for (const name of omit) delete payload[name];
+    const sent = await agsCall(p, { ...put, payload });
+    const after = await agsCall(p, get);
+    const result = { before, request: sent.request, response: sent.response, after };
+    if (omit.length) return { ...result, observation: omissionObservation(omit, item, after.success ? after.response.body : undefined) };
+    return { ...result, success: sent.success };
   }
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin');
@@ -451,7 +508,10 @@ export function createHarness(options = {}) {
         const l = d.launches.find(l => l.id === session[1]); insist(l, 'Launch not found', 404);
         if (req.method === 'GET' && !session[2]) return sessionPage(res, l);
         if (req.method === 'POST' && session[2]) {
-          checkOrigin(req); const result = await action(l, await body(req));
+          checkOrigin(req); const input = await body(req);
+          // In the update form a blank field means "keep the current value".
+          if (input.action === 'update-lineitem') for (const name of UPDATE_FIELDS) if (input[name] === '') delete input[name];
+          const result = await action(l, input);
           return sessionPage(res, l, result.JWT ? formPost(result.url, { JWT: result.JWT }) + pretty(result.claims) : pretty(result));
         }
       }
