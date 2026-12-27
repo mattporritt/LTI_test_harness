@@ -161,7 +161,7 @@ curl --fail-with-body "$TOOL_URL/api/launches/$LAUNCH_ID/actions" \
 | `action` | Additional input | Behaviour |
 | --- | --- | --- |
 | `answer` | `answer` | Store local quiz result; no grade passback |
-| `deep-link` | `content`: `echo` or `quiz`, optional `title` | Return `{url, JWT, claims}` for form POST to the platform |
+| `deep-link` | `content`: `echo` or `quiz`, optional `title` | Select content. LTI 1.3 returns `{url, JWT, claims}` and LTI 1.1 returns `{url, fields, contentItems}`, for a form POST to the platform. See [LTI 1.1 content selection](#lti-11-content-selection) |
 | `lineitems` | Optional `resourceLinkId`, `resourceId`, `tag`, `limit`, `pageUrl` | GET advertised AGS collection. See [Line items](#line-items) |
 | `create-lineitem` | Optional `label`, `resourceLinkId` (string or `null`), `resourceId`, `tag` | POST 100-point line item with review support, save returned `id` |
 | `lineitem` | Optional `lineitemUrl` | GET one line item |
@@ -203,6 +203,38 @@ LTI callback errors return 400. State is consumed on the first callback, includi
 invalid ones; start a new login after a failed launch. API polling should identify
 its own launch by context/resource/user or a unique custom claim. Use isolated
 harness volumes per parallel CI job to avoid test data collisions.
+
+## LTI 1.1 content selection
+
+The harness accepts a `ContentItemSelectionRequest` ([Content-Item
+1.0](https://www.imsglobal.org/specs/lticiv1p0/specification)) on `POST /lti/launch`
+from a registered LTI 1.1 consumer. It checks the signature, timestamp and nonce
+like a launch. `content_item_return_url` and `accept_media_types` are required.
+`resource_link_id` is not. The request is recorded as a launch with `version: "1.1"`
+and `messageType: "ContentItemSelectionRequest"`.
+
+The only action on this launch is `deep-link`, also shown as the content picker in
+`/session/{id}`. It returns:
+
+| Field | Value |
+| --- | --- |
+| `url` | The `content_item_return_url`, unchanged |
+| `fields` | The `ContentItemSelection` form fields, signed with the consumer secret (OAuth 1.0 HMAC-SHA1) |
+| `contentItems` | The content item graph sent as `fields.content_items` |
+
+POST all of `fields` as a form to `url`, from the browser that has the platform
+session. A platform may refuse an old `oauth_timestamp`, so send it within five
+minutes. `data` is returned only when the request had it. The action history keeps
+`url` and `contentItems`, not the signed fields.
+
+One `LtiLinkItem` is returned, so both values of `accept_multiple` are met. It has
+the title, the launch URL, the custom parameter `harness_content` and a 100 point
+line item. The action is refused when `accept_media_types` excludes
+`application/vnd.ims.lti.v1.ltilink` (wildcards and `q=0` apply), or when the
+return URL's origin is not in the consumer's `serviceOrigins`.
+
+Selecting several items, cancelling, `ContentItemUpdateRequest` and LTI 2.0
+content selection are not supported.
 
 ## Line items
 
