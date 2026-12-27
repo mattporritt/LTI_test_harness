@@ -45,8 +45,8 @@ vendor regression tools remain necessary for the rest of the 2.0 migration guard
 Manual and platform-initiated LTI dynamic registration of new clients are supported.
 Registration updates are excluded. Deep Linking
 supports one `ltiResourceLink`, not every accepted content type or bulk selection.
-Basic Outcomes is supported, not legacy Content-Item selection. Tool Settings and
-AGS line-item update/delete are future extensions. Asset Processor remains later
+Basic Outcomes is supported, not legacy Content-Item selection. AGS line items can
+be created, read, updated, deleted and filtered. Asset Processor remains later
 work as stated in the workplan. NRPS/AGS pagination is explicit through the API;
 the UI shows the first page and the returned headers. No certification is claimed.
 

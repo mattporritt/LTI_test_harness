@@ -162,9 +162,12 @@ curl --fail-with-body "$TOOL_URL/api/launches/$LAUNCH_ID/actions" \
 | --- | --- | --- |
 | `answer` | `answer` | Store local quiz result; no grade passback |
 | `deep-link` | `content`: `echo` or `quiz`, optional `title` | Return `{url, JWT, claims}` for form POST to the platform |
-| `lineitems` | Optional `pageUrl` | GET advertised AGS collection |
-| `create-lineitem` | Optional `label`, `resourceLinkId` (string or `null`) | POST 100-point line item with review support, save returned `id` |
-| `score` | `scoreGiven` >=0, optional `scoreMaximum`, progress states, timestamp, `lineitemUrl` | POST an AGS score/status update for the launching subject |
+| `lineitems` | Optional `resourceLinkId`, `resourceId`, `tag`, `limit`, `pageUrl` | GET advertised AGS collection. See [Line items](#line-items) |
+| `create-lineitem` | Optional `label`, `resourceLinkId` (string or `null`), `resourceId`, `tag` | POST 100-point line item with review support, save returned `id` |
+| `lineitem` | Optional `lineitemUrl` | GET one line item |
+| `update-lineitem` | Optional `lineitemUrl`, `label`, `scoreMaximum`, `resourceId`, `tag`, `omitFields` | Read, change and PUT one line item, then read it again |
+| `delete-lineitem` | Optional `lineitemUrl` | DELETE one line item |
+| `score` | `scoreGiven` >=0, optional `userId`, `scoreMaximum`, progress states, timestamp, `lineitemUrl` | POST an AGS score/status update for `userId`, or the launching subject |
 | `results` | Optional `lineitemUrl`, `pageUrl` | GET AGS results |
 | `members` | Optional `source`, `format`, `role`, `limit`, `rlid`, `membershipsUrl`, `pageUrl` | LTI 1.3 and 1.1. GET a context or link roster. See [Memberships](#memberships) |
 | `outcome` | `scoreGiven` 0–100 | LTI 1.1 Basic Outcomes `replaceResult`, normalized to 0–1 |
@@ -183,13 +186,16 @@ Headers include pagination `Link` values. Pass the chosen next URL as `pageUrl`
 for a read action; it must belong to a registered origin. Pagination is deliberately
 not followed automatically, so tests can assert individual responses.
 
+All AGS actions (the line item actions, `score` and `results`) also take an optional `scope`. See
+[Token scope override](#token-scope-override).
+
 `lineitemUrl` overrides the created line item URL or the launch's advertised line
 item, in that order. Score/results suffixes are appended to its path while preserving
 query parameters. Captured line item URLs are never relocated. An explicit override
 must belong to a trusted platform origin.
 
 Submission-review launches preserve the reviewer's `sub` and the learner's
-`for_user.user_id`. Review is read-only: write actions return 403, avoiding accidental
+`for_user.user_id`. Review is read-only: only `members`, `lineitems`, `lineitem` and `results` are allowed and other actions return 403, avoiding accidental
 grades for the reviewing teacher. Local learner answers are matched by platform
 deployment and resource link (or line item for standalone review).
 
@@ -197,6 +203,44 @@ LTI callback errors return 400. State is consumed on the first callback, includi
 invalid ones; start a new login after a failed launch. API polling should identify
 its own launch by context/resource/user or a unique custom claim. Use isolated
 harness volumes per parallel CI job to avoid test data collisions.
+
+## Line items
+
+The URL for `lineitem`, `update-lineitem` and `delete-lineitem` is `lineitemUrl`, then the line item
+created in this session, then the one the launch advertised. It is used exactly as given. A platform
+may leave the single line item out of the launch when the link has several line items. Delete does not
+clear the saved URL, so a later read shows the platform's answer for a deleted item.
+
+**Filters.** `resourceLinkId`, `resourceId`, `tag` and `limit` are added to the advertised collection
+URL as `resource_link_id`, `resource_id`, `tag` and `limit`. Empty values are ignored. They cannot be
+combined with `pageUrl`.
+
+**Create.** `resourceId` defaults to `harness-quiz` and `tag` to `harness`. Send an empty string to
+leave the field out.
+
+**Update.** AGS replaces the whole line item on PUT. The harness reads the item, changes only the
+fields you supply (`label`, `scoreMaximum`, `resourceId`, `tag`), sends everything else back as it was
+returned, then reads it again. It refuses `id` and `resourceLinkId`. The result has `before`,
+`request` (what was sent), `response`, `after` and `success`. Compare `after`, not `response`: a
+platform may echo the request. If the first read fails, nothing is sent and the result has
+`stage: "before"`. In the UI form a blank field keeps the current value. Use the API to set an empty
+`resourceId` or `tag`.
+
+**Incomplete definitions.** `omitFields` (a list, or comma separated names) removes fields from the PUT
+body. It is off by default. The spec does not say what a platform does with an omitted field, so the
+result has `observation` (each omitted field before and after) and no `success`. Check
+`response.status`. `id` and `resourceLinkId` cannot be omitted.
+
+**Score another user.** `userId` is the platform's LTI user id. The default is the launching user.
+
+## Token scope override
+
+`scope` (space separated scope URIs) replaces the scope requested for the service call, and skips the
+harness's check that the launch advertised it. Use it to see how a platform refuses a call. The result
+has `success: false` and the platform's status and body. If the token endpoint refuses the scope, the
+response has `stage: "token"` and the service is not called. `request.scope` is what was requested and
+`request.tokenScope` what was granted. For `update-lineitem` only the PUT uses the override, so the
+reads before and after still work.
 
 ## Memberships
 

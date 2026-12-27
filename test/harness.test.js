@@ -289,7 +289,7 @@ test('submission review finds learner answers and refuses writes as reviewer', a
   const review = await launch('LtiSubmissionReviewRequest', { sub: 'teacher-1', [LTI + 'for_user']: { user_id: 'user-1' } });
   const html = await (await fetch(base + '/session/' + review)).text();
   assert.match(html, /Reviewing learner user-1/); assert.match(html, /&quot;correct&quot;: true/);
-  assert.ok(!html.includes('Send score for launched user'));
+  for (const action of ['score', 'create-lineitem', 'update-lineitem', 'delete-lineitem']) assert.ok(!html.includes(`value="${action}"`), action);
   assert.equal((await api(`/api/launches/${review}/actions`, { action: 'score', scoreGiven: 100 })).status, 403);
 });
 test('submission review rejects missing learner identity', async () => {
