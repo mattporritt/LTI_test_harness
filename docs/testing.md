@@ -163,6 +163,16 @@ Against a real Moodle:
 4. Try `role` `Instructor` and `Learner`, `limit` `1` and then the next page URL,
    and `rlid` with a valid id, `999999` and `abc`.
 
+## LTI 1.1 content selection
+
+`npm test` covers this in `test/content-item.test.js`: the signed response, `data`,
+the browser form, bad signatures, replays and the other refusals. Moodle does not
+send `data` or `accept_multiple=false`, so only these tests cover them.
+
+Against a real Moodle, follow the
+[README steps](../README.md#optional-lti-11-content-selection). Then save the
+activity, launch it as a student, send an outcome grade and check the gradebook.
+
 ## Platform mode
 
 `npm test` includes `test/platform.test.js`, which runs the harness as a platform

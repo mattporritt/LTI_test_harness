@@ -305,6 +305,21 @@ link_memberships_url=$LtiLink.memberships.url
 
 This works for LTI 1.3 and LTI 1.1 tools. See [Memberships](docs/api.md#memberships).
 
+## Optional: LTI 1.1 content selection
+
+1. Register a consumer in `/admin` as below. Put Moodle's origin in **Trusted outcome
+   service origins**. The harness only returns content to a trusted origin.
+2. On the Moodle **LTI 1.0/1.1** tool, tick **Supports Deep Linking (Content-Item
+   Message)** and set **Content Selection URL** to `PUBLIC_URL/lti/launch`.
+3. As teacher, add an activity with that tool and click **Select content**.
+4. In the harness, choose the content and title, click **Select content and prepare
+   return**, then **Return to platform** within five minutes.
+5. Expect Moodle to show **Content selected** and fill in the activity name. Save it.
+
+To set the maximum grade from the selected content, set **Accept grades from the
+tool** to **Delegate to teacher** or **Always**. See
+[LTI 1.1 content selection](docs/api.md#lti-11-content-selection).
+
 ## Optional: LTI 1.1 and automated checks
 
 For LTI 1.1, first register a consumer in the harness `/admin` page with a chosen
@@ -406,7 +421,7 @@ service not offered, bad signature) are recorded in the
 
 | Feature | Coverage |
 | --- | --- |
-| LTI 1.1 | HMAC-SHA1 launches and signed Basic Outcomes grade return |
+| LTI 1.1 | HMAC-SHA1 launches, signed Basic Outcomes grade return and single-item content selection (Content-Item 1.0) |
 | Dynamic registration | New LTI 1.3 clients, discovered endpoints, automatic deployment storage, scoped one-use links |
 | LTI 1.3 | OIDC, RS256 verification, issuer/client/deployment/target checks, one-use state/nonce |
 | Deep Linking 2.0 | Single-resource signed response, preserved data and grade line item |
@@ -424,8 +439,8 @@ The separate [development-baseline results](docs/moodle-validation.md) retain it
 core_ltix failures. MDL-89973 remains reproducible on main. Fresh-install results do
 not prove stored-URL migration, backup/restore, course copy or mobile interoperability.
 Platform mode was exercised against Moodle's tool side; see its
-[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 re-registration and other 2.0 services (registration, launches and Tool Settings are supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), registration updates, legacy Content-Item
-selection and Asset Processor are not implemented.
+[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 re-registration and other 2.0 services (registration, launches and Tool Settings are supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), registration updates, multiple-item selection,
+`ContentItemUpdateRequest` and Asset Processor are not implemented.
 
 ## Configuration, persistence and development
 

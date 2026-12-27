@@ -20,7 +20,8 @@ tools; it does not modify Moodle or integrate its PHPUnit/Behat configuration au
 - Verify launches before exposing received claims. Refuse invalid signatures,
   stale/replayed messages, unknown deployments, mismatched audiences and targets. Accept valid anonymous launches and empty role arrays.
 - Work without third-party cookies or browser storage, including iframe launches.
-- Select test content and return a signed Deep Linking 2.0 resource link with `data` preserved.
+- Select test content and return a signed Deep Linking 2.0 resource link, or an LTI 1.1
+  `ContentItemSelection`, with `data` preserved.
 - Invoke advertised AGS/NRPS services using scoped platform credentials. Capture
   URL, method, scope, request body and response, excluding access tokens.
 - Retain line item URLs verbatim; never rewrite `/mod/lti/` to `/ltix/`, and fail
@@ -45,7 +46,8 @@ vendor regression tools remain necessary for the rest of the 2.0 migration guard
 Manual and platform-initiated LTI dynamic registration of new clients are supported.
 Registration updates are excluded. Deep Linking
 supports one `ltiResourceLink`, not every accepted content type or bulk selection.
-Basic Outcomes is supported, not legacy Content-Item selection. AGS line items can
+Basic Outcomes is supported. LTI 1.1 content selection (Content-Item 1.0) returns one
+LTI link; `ContentItemUpdateRequest` and LTI 2.0 content selection are excluded. AGS line items can
 be created, read, updated, deleted and filtered. Asset Processor remains later
 work as stated in the workplan. NRPS/AGS pagination is explicit through the API;
 the UI shows the first page and the returned headers. No certification is claimed.
@@ -62,6 +64,7 @@ are integration/deployment work, not performed by this repository's test suite.
 - [LTI Core 1.3](https://www.imsglobal.org/spec/lti/v1p3/)
 - [LTI security framework](https://www.imsglobal.org/spec/security/v1p0/)
 - [Deep Linking 2.0](https://www.imsglobal.org/spec/lti-dl/v2p0)
+- [Content-Item Message 1.0](https://www.imsglobal.org/specs/lticiv1p0/specification)
 - [Assignment and Grade Services 2.0](https://www.imsglobal.org/spec/lti-ags/v2p0)
 - [Names and Role Provisioning 2.0](https://www.imsglobal.org/spec/lti-nrps/v2p0)
 - [Submission Review 1.0 candidate final](https://www.imsglobal.org/spec/lti-sr/v1p0)
