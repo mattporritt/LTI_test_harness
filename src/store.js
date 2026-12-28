@@ -27,7 +27,7 @@ export class Store {
     renameSync(this.file + '.tmp', this.file);
   }
   addLaunch(launch) {
-    const entry = { id: randomUUID(), createdAt: new Date().toISOString(), actions: [], ...launch };
+    const entry = { id: randomUUID(), createdAt: new Date().toISOString(), actions: [], ...(this.data.run ? { run: this.data.run } : {}), ...launch };
     this.data.launches.push(entry); this.save(); return entry;
   }
 }

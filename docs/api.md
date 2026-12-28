@@ -372,6 +372,68 @@ LTI 1.3, `scope`. A platform refusal is returned with `success:false`. The next
 page is in the `Link` response header (NRPS) or in `nextPage` in the body (some
 LIS v2 platforms). A platform may not keep `role` in that URL.
 
+## Runs and comparison
+
+A run is a named set of launches. See [comparing runs](compare.md) for the steps.
+These routes need management authentication.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/api/run` | `{"run":name}`, the active run, or `null` |
+| PUT | `/api/run` | `{"run":name}` sets the active run. `null` or `""` stops labelling |
+| PUT | `/api/launches/{id}/label` | `run`, `scenario` or both. A field not sent is kept. `null` or `""` clears it |
+| GET | `/api/runs` | Each run with its launch count, scenarios and launches without one |
+| GET | `/api/runs/{name}` | The run export (404 if the run has no launches) |
+| POST | `/api/runs/compare` | Compare two runs |
+
+Names are 1 to 100 letters, digits, spaces or `_ . : -`, starting with a letter or
+digit. New launches get the active run. Platform mode launches are not included.
+
+A launch's scenario is its label, else the custom parameter `harness_scenario`.
+
+### Export
+
+```json
+{"format":"lti-harness-run","formatVersion":1,"run":"main","exportedAt":"...",
+ "toolOrigin":"https://tool.example","platformOrigins":["https://lms.example"],
+ "launches":[{"scenario":"student","createdAt":"...","version":"1.3",
+   "messageType":"LtiResourceLinkRequest","claims":{},"warnings":[],"actions":[]}]}
+```
+
+`actions` is the launch's action history: each service request and response, or
+`error` for a call that failed outright. Access tokens, client assertions, shared
+secrets, OAuth signatures and cookies are removed, also when
+`REDACT_CREDENTIALS=false`. Claims and responses are otherwise complete, so an
+export holds the names and email addresses the platform sent.
+
+### Compare
+
+```json
+{"reference":"main","candidate":"branch","map":["/ltix/=/mod/lti/"],"ignore":[],"strictIds":false}
+```
+
+`reference` and `candidate` are each a run name or an export object. The request
+may be up to 16 MiB. A reverse proxy may set a lower limit.
+
+| Field | Behaviour |
+| --- | --- |
+| `map` | `FROM=TO` text replacements for the candidate, as a list or one per line |
+| `ignore` | Regular expressions. Differences with a matching path are only counted |
+| `strictIds` | `true` compares ids exactly |
+| `defaultIgnores` | `false` also reports the platform version claims |
+
+The result is `{equal, scenarios, ignored, differences}`. A difference has `kind`
+(`changed`, `only-reference`, `only-candidate` or `unlabelled`), `path` and the
+`reference` and `candidate` values.
+
+### Action history
+
+`outcome`, `pox-message`, `settings-get` and `settings-put` results now include the
+`request` that was sent. A service call that fails outright (token refused,
+redirect, network error) is kept in the history as
+`{"action":...,"error":{"status":...,"message":...}}`. Input that the harness refuses
+is not recorded.
+
 ## Redacted responses
 
 A platform error or debug page can repeat the request it received. Before the

@@ -312,6 +312,12 @@ link_memberships_url=$LtiLink.memberships.url
 
 This works for LTI 1.3 and LTI 1.1 tools. See [Memberships](docs/api.md#memberships).
 
+## Optional: compare a branch with main
+
+Label the launches of a test run, export the run and compare it with another one.
+The command exits 0 when the two runs are equal and 1 when they differ, so a script
+can use it. See [comparing runs](docs/compare.md).
+
 ## Optional: LTI 1.1 content selection
 
 1. Register a consumer in `/admin` as below. Put Moodle's origin in **Trusted outcome
@@ -438,6 +444,7 @@ service not offered, bad signature) are recorded in the
 | Submission Review | Matching local learner answers, preserved for_user, read-only view |
 | LTI 2.0 registration | The harness acts as the LTI 2.0 tool provider for Moodle's *Manage external tool registrations*; fetches the consumer profile, posts a tool proxy with configurable services (e.g. unknown ones to reproduce MDL-90477), captures the platform's response; verifies LTI 2.0 launches signed with the proxy secret; Tool Settings client (system, context and link settings) for 2.0 proxies and 1.3 tools |
 | Platform mode | Harness as LTI 1.3 platform: resource link and Deep Linking launches to a tool, configurable claims, verified Deep Linking responses |
+| Run comparison | Named runs, JSON export of claims and service calls without credentials, comparison by scenario with URL maps and ignore rules |
 | Manual / automation | Browser forms and bearer-authenticated JSON API; persisted claims and service transcripts |
 
 Real upstream-main browser tests passed registration, Deep Linking, learner
@@ -488,4 +495,4 @@ builds/smoke-tests the image. Scheduled Moodle PHPUnit/Behat integration and a
 published registry image remain separate project work; build the image locally.
 
 More detail: [Moodle setup](docs/moodle.md) · [moodle-docker integration](integrations/moodle-docker/README.md) ·
-[Platform mode](docs/platform-mode.md) · [Testing](docs/testing.md) · [API](docs/api.md) · [Requirements and boundaries](docs/requirements.md).
+[Platform mode](docs/platform-mode.md) · [Comparing runs](docs/compare.md) · [Testing](docs/testing.md) · [API](docs/api.md) · [Requirements and boundaries](docs/requirements.md).
