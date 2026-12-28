@@ -343,7 +343,10 @@ may have a query string.
    dynamic registration can be updated with a new registration link instead.
 2. To use a separate content selection URL, set it as **Content Selection URL** in
    Moodle. Choose the name in the harness too, so that registration gives it.
-3. In each activity, set **Tool URL** to one of the launch URLs.
+3. Give each activity its URL. Moodle 6.0 development builds have no Tool URL
+   field for a preconfigured tool, so use **Select content**. In the harness, open
+   **Return items with your own values**, put a launch URL in **URL** and return
+   the item. Older Moodle versions let you type it in **Tool URL**.
 
 The launch inspector shows the URL used. See [launch URLs](docs/api.md#launch-urls).
 
