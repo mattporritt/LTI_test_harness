@@ -481,16 +481,16 @@ already saved are not changed by this setting.
 
 ## Stored-URL migration regression
 
-1. On the old LMS version, launch, create a line item, and save the launch ID and
-   response `id`. Confirm the score action succeeds.
-2. Upgrade only the LMS, retaining the tool's `/data` volume and platform client.
-3. POST the score action against the **same launch ID**, without a new launch.
-4. Assert `request.url` still contains the captured legacy path/query, `success`
-   is true, response is 2xx, and the LMS gradebook has the new score.
-5. Repeat with an explicit old `lineitemUrl` on a new launch. A redirect is a failure.
+`scripts/upgrade-before.js` and `scripts/upgrade-after.js` run this check through
+this API. See the [upgrade test guide](upgrade-test.md). They add no API routes.
 
-This tool makes T-HAR/T-PATH possible; passing its synthetic regression test alone
-is not evidence that a particular Moodle migration preserves stored endpoints.
+To check another stored URL by hand, post an action against the **same launch ID**
+after the upgrade, without a new launch. For line item actions, pass the saved URL
+as `lineitemUrl`. Assert that `request.url` is the saved URL, that `success` is
+true and that the Moodle gradebook has the new score. A redirect is a failure.
+
+Passing the synthetic regression test alone is not evidence that a particular
+Moodle migration preserves stored endpoints.
 
 Anonymous launches (no `sub`, possibly empty roles) are accepted. Sending an AGS score requires a launching subject.
 
