@@ -147,7 +147,54 @@ For LTI 1.1:
 ```
 
 POST this object to `/api/consumers` and configure the same key and secret on the
-platform. The launch URL is `/lti/launch` for both versions.
+platform. The launch URL is `/lti/launch` for both versions, or one of the
+[launch URLs](#launch-urls) you add.
+
+## Launch URLs
+
+Launches are accepted at `/lti/launch` and at `/lti/launch/{name}` for each name you
+add. All of them behave the same. These routes need management authentication. The
+admin page has the same settings under **Launch URLs**.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/api/launch-paths` | `names`, `contentSelection`, `launchUrls` and `contentSelectionUrl` |
+| PUT | `/api/launch-paths` | Change `names`, `contentSelection` or both; returns the same |
+
+```json
+{"names":["reading","quiz","select"],"contentSelection":"select"}
+```
+
+| Field | Notes |
+| --- | --- |
+| `names` | Array or comma separated string. Replaces the list. Up to 10, each 1 to 50 letters, digits, `_` or `-`. Names are case sensitive |
+| `contentSelection` | One of the names, or `null` or `""` for `/lti/launch`. To remove the name in use, change this in the same request |
+
+A field that is not sent keeps its value. A bad value is 400 and changes nothing.
+
+Every launch URL takes any query string. For LTI 1.3, `target_link_uri` must be a
+launch URL, with or without a query, of at most 2000 characters and without a
+fragment. Anything else is `Unregistered target_link_uri`. The harness sends the URL
+without its query as `redirect_uri`, the launch must be posted there, and the
+`target_link_uri` claim must match the whole URL.
+
+Each new launch has `launch`: `url` (the whole URL used), `name` (`null` for
+`/lti/launch`) and `query` (without the `?`). Launches saved earlier do not have it,
+and run exports do not include it.
+
+`contentSelection` is the content selection URL given by `/registration` and dynamic
+registration. A Deep Linking or content selection request is accepted on any launch
+URL. The items the harness returns still use `/lti/launch` unless you set `url`.
+
+The platform must know the URLs. `/registration` and dynamic registration list all
+of them as redirect URIs. After you add a name, add its URL to the tool's redirect
+URIs in the platform, or [update the registration](dynamic-registration.md#update-an-existing-tool).
+
+LTI 1.1 and 2.0 signatures include the query string as OAuth 1.0 says
+([RFC 5849](https://www.rfc-editor.org/rfc/rfc5849) section 3.4.1.3.1). Moodle signs
+once a query parameter that it sends in both the URL and the form, so the harness
+refuses a Moodle 1.1 or 2.0 launch with a query as `Invalid OAuth signature`. Use a
+launch name instead of a query for those versions.
 
 ## Edit a registration
 
