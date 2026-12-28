@@ -85,6 +85,8 @@ repository, source its ignored local test credentials, and set `HARNESS_URL`,
 
 ```sh
 # New helper uses main's mod_lti APIs, not core_ltix placement APIs.
+# Today this file loads moodle-fixture.php (see the Moodle setup guide), so copy that first.
+docker cp "$LTI_HARNESS_REPO/_smoke_test/moodle-fixture.php" moodlemaster-webserver-1:/tmp/
 # Create the named 1.3 tool in the browser first (Moodle setup guide).
 docker cp "$LTI_HARNESS_REPO/_smoke_test/moodle-main-fixture.php" moodlemaster-webserver-1:/tmp/lti-harness-main-fixture.php
 docker exec -e HARNESS_FIXTURE_PASSWORD -e HARNESS_LEGACY_SECRET moodlemaster-webserver-1 php /tmp/lti-harness-main-fixture.php /var/www/html/config.php

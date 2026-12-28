@@ -58,12 +58,68 @@ and platform endpoints are saved automatically. Manual setup remains below.
 ## Main versus the LTI development branch
 
 The [current-main browser validation](moodle-main-validation.md) records a fresh
-Moodle install with working Deep Linking and teacher submission review. Its helper,
-`_smoke_test/moodle-main-fixture.php`, uses main's `mod_lti` APIs and leaves generated
-activity consumer credentials empty so configured tool credentials are used.
-The original `moodle-fixture.php` targets the separate `core_ltix` development
-branch and its placement APIs; do not use that helper on upstream main.
-Moodle's allowed outbound-port setting uses one port per line.
+Moodle install with working Deep Linking and teacher submission review. Moodle 5.3
+and main use `/mod/lti/` URLs and `ltiservice_*` names. Branches with LTI in core use
+`/ltix/` URLs and `ltixservice_*` names. The [test data script](#test-data-script)
+detects which one it is on. Moodle's allowed outbound-port setting uses one port
+per line.
+
+## Test data script
+
+`_smoke_test/moodle-fixture.php` creates LTI test data on a development site. It
+runs on Moodle 5.3, main and the branches that move LTI to core. It detects what the
+site has and never uses the version number.
+
+It creates or reuses:
+
+- two courses, a teacher and two students
+- an LTI 1.3 tool, an LTI 1.1 tool and, with `HARNESS_TOKEN`, an LTI 2.0 tool
+- activities for each tool, and one in the second course
+- `Harness link id launch`, whose resource link database id differs from its activity id
+- with `HARNESS_MANUAL_URL`, a manually configured LTI 1.1 activity
+
+Run it again at any time. It finds everything by name and reuses it. It only deletes
+the temporary resource links that it creates itself. Use it only on a test site.
+
+Copy it into the web server container and run it:
+
+```sh
+docker cp _smoke_test/moodle-fixture.php YOUR_MOODLE_WEBSERVER:/tmp/
+docker exec \
+  -e HARNESS_TOOL_URL=https://lti-harness.example.test \
+  -e HARNESS_FIXTURE_PASSWORD -e HARNESS_LEGACY_SECRET -e HARNESS_TOKEN \
+  YOUR_MOODLE_WEBSERVER php /tmp/moodle-fixture.php /var/www/html/config.php > fixture.json
+```
+
+| Variable | Use |
+| --- | --- |
+| `HARNESS_FIXTURE_PASSWORD` | Required. Password for new synthetic users. It must pass the site's password policy |
+| `HARNESS_TOOL_URL` | Public origin of the harness. Optional if `Harness real Moodle 1.3` is already registered |
+| `HARNESS_LEGACY_SECRET` | LTI 1.1 shared secret. Defaults to the password |
+| `HARNESS_TOKEN` | Harness token. Without it the LTI 2.0 tool and activity are skipped |
+| `HARNESS_API_URL` | Harness origin as the Moodle container reaches it. Defaults to `HARNESS_TOOL_URL` |
+| `HARNESS_MANUAL_URL` | Origin of a second harness. Without it the manual activity is skipped |
+
+The JSON on stdout has the course, user, activity and tool ids, the launch URLs and
+what was detected. Moodle debugging goes to stderr. It holds no passwords or secrets.
+`registration.platform` is a body for `POST /api/platforms`. Each entry in
+`registration.consumers` is a body for `POST /api/consumers` once you add `secret`.
+`registration.manualConsumer` goes to the second harness.
+
+The manual activity needs a second harness, on another host or port with its own
+data volume. If an activity URL has the same host and port as a preconfigured tool,
+Moodle gives the activity that tool, so it is not manually configured. The second
+harness must be its own instance because signatures use `PUBLIC_URL`.
+
+The LTI 2.0 tool is registered through the harness, as Moodle's **Register** button
+does it. Each harness keeps the proxy secret in its data volume. With a new volume
+the script reports `lti2Status` as `stale`. Delete the registration in Moodle and run
+it again.
+
+The script does not change `curlsecurityallowedport`. Add the harness port yourself.
+
+`_smoke_test/moodle-main-fixture.php` is the old name. It loads `moodle-fixture.php`,
+so copy both files if you still call it.
 
 ## LTI 1.1
 
@@ -159,18 +215,6 @@ Only add this if your deployment drops the header. It is an environment setting,
 not a Moodle or harness source patch. Existing Docker-mounted Apache configuration
 should carry the equivalent directive if it must survive container recreation.
 Never work around this by disabling token validation.
-
-### Optional core_ltix development fixtures
-
-`_smoke_test/moodle-fixture.php` targets the tested **core_ltix development branch**.
-It requires an already registered tool named `Harness real Moodle 1.3`. Copy it to
-`/tmp` in the Moodle container, set `HARNESS_FIXTURE_PASSWORD` and
-`HARNESS_LEGACY_SECRET`, and invoke it with the explicit root `config.php` path.
-It creates/reuses only its named course, two synthetic users, legacy tool and two
-activities; it enables the dedicated activity placements and Deep Linking URL.
-It reports client/deployment IDs and platform endpoints. It does not install Moodle,
-change existing users' passwords, or delete fixture data. Check its fixed names
-before running on any shared test site. Use the normal Moodle UI on stock releases.
 
 ## Current development-branch findings
 
