@@ -185,6 +185,8 @@ and run exports do not include it.
 `contentSelection` is the content selection URL given by `/registration` and dynamic
 registration. A Deep Linking or content selection request is accepted on any launch
 URL. The items the harness returns still use `/lti/launch` unless you set `url`.
+Their submission review URL is also `/lti/launch` unless you set
+`submissionReview.url`.
 
 The platform must know the URLs. `/registration` and dynamic registration list all
 of them as redirect URIs. After you add a name, add its URL to the tool's redirect
