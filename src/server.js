@@ -125,6 +125,35 @@ export function createHarness(options = {}) {
     insist(!d.platforms.some(p => p.issuer === fields.issuer && p.clientId === fields.clientId), 'Issuer/client already registered', 409);
     return { id: randomUUID(), ...fields };
   }
+  // Updates keep the record id, so stored launches stay attached. Fields that are not sent keep their value.
+  function checkUpdate(current, input, editable, fixed) {
+    for (const key of Object.keys(input)) insist(editable.includes(key) || fixed.includes(key), `Unknown field: ${key}`);
+    for (const key of fixed) insist(!Object.hasOwn(input, key) || input[key] === current[key], `${key} cannot be changed`);
+  }
+  function updatePlatform(id, input) {
+    const p = d.platforms.find(p => p.id === id); insist(p, 'Platform not found', 404);
+    checkUpdate(p, input, ['name', 'authUrl', 'tokenUrl', 'jwksUrl', 'deploymentIds', 'serviceOrigins'], ['issuer', 'clientId']);
+    // Without serviceOrigins every trusted origin is kept, so stored service URLs stay usable.
+    const next = platformFields({ serviceOrigins: p.origins, ...p, ...input }, !p.deploymentIds.length);
+    next.deploymentIds = [...new Set(next.deploymentIds)];
+    Object.assign(p, next, { updatedAt: new Date().toISOString() });
+    if (p.dynamicRegistration) p.dynamicRegistration.deploymentPending = !p.deploymentIds.length;
+    store.save();
+    return p;
+  }
+  function updateConsumer(id, input) {
+    const c = d.consumers.find(c => c.id === id); insist(c, 'Consumer not found', 404);
+    checkUpdate(c, input, ['name', 'secret', 'serviceOrigins'], ['key']);
+    const name = Object.hasOwn(input, 'name') ? input.name : c.name;
+    insist(typeof name === 'string' && name.length, 'Missing name');
+    // A blank secret keeps the current one, so the edit form never has to show it.
+    const secret = input.secret === undefined || input.secret === '' ? c.secret : input.secret;
+    insist(typeof secret === 'string', 'Invalid secret');
+    const origins = Object.hasOwn(input, 'serviceOrigins') ? [...new Set(list(input.serviceOrigins).map(s => webURL(s).origin))] : c.origins;
+    Object.assign(c, { name, secret, origins, updatedAt: new Date().toISOString() });
+    store.save();
+    return c;
+  }
   const platformSide = platformMode({ base, data: d, save: () => store.save(), requestJSON, authorize, checkOrigin, body, page, json, pretty });
   const dynamic = dynamicRegistration({ base, request, platformFields, platforms: d.platforms, save: () => store.save() });
   const lti2 = lti2Registration({ base, request, registrations: d.lti2, replays: d.replays, save: () => store.save() });
@@ -161,13 +190,16 @@ export function createHarness(options = {}) {
   function registration() {
     return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, lti2_registrations: `${base}/api/lti2/registrations`, initiate_login_uri: `${base}/lti/login`, redirect_uris: [launchURL], jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: launchURL, messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.1 content selection (Content-Item 1.0)', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
   }
+  const input = (name, label, value, type = 'text') => `<label>${e(label)}<input name="${e(name)}" type="${e(type)}" value="${e(value)}"></label>`;
+  const editPlatformForm = p => `<details><summary>Edit platform ${e(p.name)} (${e(p.clientId)})</summary><p>Issuer ${e(p.issuer)} and client ID cannot be changed. Stored launches keep their service URLs, so keep those origins trusted.</p><form method="post" action="/admin/platforms/${e(p.id)}">${field('name', 'Display name', p.name)}${field('authUrl', 'Authentication URL', p.authUrl, 'url')}${field('tokenUrl', 'Access token URL', p.tokenUrl, 'url')}${field('jwksUrl', 'Public keyset URL', p.jwksUrl, 'url')}${input('deploymentIds', 'Deployment IDs (comma separated)', p.deploymentIds.join(', '))}${input('serviceOrigins', 'Trusted service origins (comma separated; issuer and URL origins are always trusted)', p.origins.join(', '))}<button>Save platform</button></form></details>`;
+  const editConsumerForm = c => `<details><summary>Edit consumer ${e(c.name)} (${e(c.key)})</summary><p>The consumer key cannot be changed.</p><form method="post" action="/admin/consumers/${e(c.id)}">${field('name', 'Consumer display name', c.name)}${input('secret', 'New shared secret (blank keeps the current one)', '', 'password')}${input('serviceOrigins', 'Trusted outcome service origins (comma separated)', c.origins.join(', '))}<button>Save consumer</button></form></details>`;
   function adminPage(res) {
     page(res, 'Tool administration', `<p>Register a platform, then copy these tool endpoints into its external-tool configuration. Use this service only with test accounts.</p><section><h2>Tool endpoints</h2>${pretty(registration())}</section>
     <section><h2>Dynamic registration</h2><p>Create a one-use link, paste it into Moodle’s Add LTI Advantage field, then confirm registration. Links expire after 10 minutes.</p><form method="post" action="/admin/registration-links">${field('origins','Trusted platform origins (comma separated)','','text')}${field('name','Tool name','LTI test harness')}<button>Create registration link</button></form></section>
     <section><h2>Register an LTI 1.3 platform</h2><form method="post" action="/admin/platforms">${field('name','Display name')}${field('issuer','Issuer (exact platform value)', '', 'url')}${field('clientId','Client ID')}${field('deploymentIds','Deployment IDs (comma separated)')}${field('authUrl','Authentication URL', '', 'url')}${field('tokenUrl','Access token URL', '', 'url')}${field('jwksUrl','Public keyset URL', '', 'url')}<label>Additional trusted service origins (comma separated)<input name="serviceOrigins" placeholder="https://services.example.org"></label><button>Register platform</button></form></section>
     <section><h2>Register an LTI 1.1 consumer</h2><form method="post" action="/admin/consumers">${field('name','Consumer display name')}${field('key','Consumer key')}${field('secret','Shared secret', '', 'password')}<label>Trusted outcome service origins (comma separated)<input name="serviceOrigins" placeholder="https://lms.example.org"></label><button>Register consumer</button></form></section>
     <section><h2>LTI 2.0 tool proxy registration</h2><p class="muted">Registration only. Create a registration, then paste its URL as the registration URL in Moodle's External tool registrations and click Register.</p><form method="post" action="/admin/lti2/registrations">${field('name','Tool name','LTI test harness')}${field('origins','Trusted Moodle origins (comma separated)','','text')}<label>Tool services (one per line; default ${e(DEFAULT_TOOL_SERVICES.join(', '))})<textarea name="toolServices"></textarea></label><button>Create registration</button></form>${pretty(d.lti2.map(redactRegistration).map(({ profile, toolProxy, ...r }) => r))}</section>
-    <section><h2>Registrations</h2>${pretty(d.platforms)}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}</section>
+    <section><h2>Registrations</h2>${pretty(d.platforms)}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}${d.platforms.map(editPlatformForm).join('')}${d.consumers.map(editConsumerForm).join('')}</section>
     ${platformSide.adminSection()}
     ${runsSection()}
     <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}${l.run ? ` · ${e(l.run)} / ${e(scenarioOf(l) || 'no scenario')}` : ''}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>`);
@@ -496,6 +528,13 @@ export function createHarness(options = {}) {
           if (p.dynamicRegistration) p.dynamicRegistration.deploymentPending = false;
           store.save();
           if (deploymentPath[1] === 'api') return json(res, 200, p);
+          res.writeHead(303, { Location: '/admin' }); return res.end();
+        }
+        const updatePath = path.match(/^\/(api|admin)\/(platforms|consumers)\/([^/]+)$/);
+        if (req.method === 'POST' && updatePath) {
+          const [, side, kind, id] = updatePath;
+          const saved = (kind === 'platforms' ? updatePlatform : updateConsumer)(id, await body(req));
+          if (side === 'api') return json(res, 200, kind === 'platforms' ? saved : { ...saved, secret: '[redacted]' });
           res.writeHead(303, { Location: '/admin' }); return res.end();
         }
         if (['/api/lti2/registrations', '/admin/lti2/registrations'].includes(path) && req.method === 'POST') {
