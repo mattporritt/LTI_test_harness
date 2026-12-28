@@ -108,18 +108,25 @@ export function createHarness(options = {}) {
     insist(!req.headers.origin || req.headers.origin === base, 'Cross-origin management request refused', 403);
     insist(!['cross-site'].includes(req.headers['sec-fetch-site']), 'Cross-site management request refused', 403);
   }
-  function platformData(input, allowPendingDeployment = false) {
+  // Arrays are validated as sent; comma separated strings from forms are trimmed.
+  const list = value => Array.isArray(value) ? value : String(value || '').split(',').map(s => s.trim()).filter(Boolean);
+  // Validated platform settings, without an id or the duplicate check.
+  function platformFields(input, allowPendingDeployment = false) {
     for (const key of ['name', 'issuer', 'clientId', 'authUrl', 'tokenUrl', 'jwksUrl']) insist(typeof input[key] === 'string' && input[key].length, `Missing ${key}`);
     webURL(input.issuer);
-    const deploymentIds = Array.isArray(input.deploymentIds) ? input.deploymentIds : String(input.deploymentIds || '').split(',').map(s => s.trim()).filter(Boolean);
+    const deploymentIds = list(input.deploymentIds);
     insist((deploymentIds.length || allowPendingDeployment) && deploymentIds.every(s => typeof s === 'string' && s.length), 'At least one deployment ID is required');
-    const extra = Array.isArray(input.serviceOrigins) ? input.serviceOrigins : String(input.serviceOrigins || '').split(',').map(s => s.trim()).filter(Boolean);
+    const extra = list(input.serviceOrigins);
     const origins = [...new Set([input.issuer, input.authUrl, input.tokenUrl, input.jwksUrl, ...extra].map(s => webURL(s).origin))];
-    insist(!d.platforms.some(p => p.issuer === input.issuer && p.clientId === input.clientId), 'Issuer/client already registered', 409);
-    return { id: randomUUID(), name: input.name, issuer: input.issuer, clientId: input.clientId, authUrl: input.authUrl, tokenUrl: input.tokenUrl, jwksUrl: input.jwksUrl, deploymentIds, origins };
+    return { name: input.name, issuer: input.issuer, clientId: input.clientId, authUrl: input.authUrl, tokenUrl: input.tokenUrl, jwksUrl: input.jwksUrl, deploymentIds, origins };
+  }
+  function platformData(input) {
+    const fields = platformFields(input);
+    insist(!d.platforms.some(p => p.issuer === fields.issuer && p.clientId === fields.clientId), 'Issuer/client already registered', 409);
+    return { id: randomUUID(), ...fields };
   }
   const platformSide = platformMode({ base, data: d, save: () => store.save(), requestJSON, authorize, checkOrigin, body, page, json, pretty });
-  const dynamic = dynamicRegistration({ base, request, platformData, platforms: d.platforms, save: () => store.save() });
+  const dynamic = dynamicRegistration({ base, request, platformFields, platforms: d.platforms, save: () => store.save() });
   const lti2 = lti2Registration({ base, request, registrations: d.lti2, replays: d.replays, save: () => store.save() });
   function setRun(input) {
     insist(Object.hasOwn(input, 'run'), 'Send run');
@@ -431,12 +438,12 @@ export function createHarness(options = {}) {
         const id = registrationPath[1];
         if (req.method === 'GET') {
           const info = dynamic.initiate(id, url.searchParams);
-          return page(res, 'Confirm dynamic registration', `<section><p>Register <strong>${e(info.name)}</strong> with ${e(info.discovery)}?</p><p>Approved origins: ${e(info.origins.join(', '))}. This creates a client in the selected test LMS and saves its platform details here. Activate it separately in Moodle.</p><details><summary>Requested tool configuration</summary>${pretty(info.metadata)}</details><form method="post" action="/lti/register/${e(id)}"><button>Register tool</button></form></section>`);
+          return page(res, 'Confirm dynamic registration', `<section><p>Register <strong>${e(info.name)}</strong> with ${e(info.discovery)}?</p><p>Approved origins: ${e(info.origins.join(', '))}. This creates a client in the selected test LMS and saves its platform details here. If you chose to update an existing tool in the LMS, the saved platform with the same issuer and client ID is updated instead. Activate it separately in Moodle.</p><details><summary>Requested tool configuration</summary>${pretty(info.metadata)}</details><form method="post" action="/lti/register/${e(id)}"><button>Register tool</button></form></section>`);
         }
         if (req.method === 'POST') {
           checkOrigin(req);
           const result = await dynamic.complete(id);
-          return page(res, 'Dynamic registration complete', `<section role="status"><p>Client ${e(result.platform.clientId)} saved. ${result.platform.deploymentIds.length ? 'Deployment saved.' : 'Deployment ID not supplied: add it through harness administration before launching.'} Review and activate the tool in Moodle.</p><button id="registration-close">Return to platform</button><script src="/registration-close.js"></script></section>${pretty(result.platform)}`);
+          return page(res, 'Dynamic registration complete', `<section role="status"><p>Client ${e(result.platform.clientId)} ${result.updated ? 'updated' : 'saved'}. ${result.platform.deploymentIds.length ? 'Deployment saved.' : 'Deployment ID not supplied: add it through harness administration before launching.'} Review and activate the tool in Moodle.</p><button id="registration-close">Return to platform</button><script src="/registration-close.js"></script></section>${pretty(result.platform)}`);
         }
       }
       const lti2Path = path.match(/^\/lti2\/register\/([^/]+)$/);
