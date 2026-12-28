@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { insist, webURL, SCOPE } from './protocol.js';
+import { launchURLs, contentSelectionURL } from './launch-paths.js';
 
 export const TOOL_CONFIG = 'https://purl.imsglobal.org/spec/lti-tool-configuration';
 export const PLATFORM_CONFIG = 'https://purl.imsglobal.org/spec/lti-platform-configuration';
 
-export function clientMetadata(base, name = 'LTI test harness') {
+export function clientMetadata(base, name = 'LTI test harness', launchPaths = { names: [], contentSelection: null }) {
   const launch = `${base}/lti/launch`;
   return {
     application_type: 'web', response_types: ['id_token'], grant_types: ['implicit', 'client_credentials'],
     client_name: name, client_uri: base, initiate_login_uri: `${base}/lti/login`,
-    redirect_uris: [launch], jwks_uri: `${base}/.well-known/jwks.json`,
+    redirect_uris: launchURLs(base, launchPaths), jwks_uri: `${base}/.well-known/jwks.json`,
     token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_signing_alg: 'RS256',
     scope: Object.values(SCOPE).join(' '),
     [TOOL_CONFIG]: {
@@ -17,7 +18,7 @@ export function clientMetadata(base, name = 'LTI test harness') {
       description: 'LTI development and regression testing with synthetic users.',
       claims: ['sub', 'name', 'given_name', 'family_name', 'email'],
       messages: [
-        { type: 'LtiDeepLinkingRequest', target_link_uri: launch, label: 'Select harness content', placements: ['ContentArea'], supported_types: ['ltiResourceLink'] },
+        { type: 'LtiDeepLinkingRequest', target_link_uri: contentSelectionURL(base, launchPaths), label: 'Select harness content', placements: ['ContentArea'], supported_types: ['ltiResourceLink'] },
         { type: 'LtiSubmissionReviewRequest', target_link_uri: launch, label: 'Review harness submission' },
       ],
     },
@@ -26,7 +27,7 @@ export function clientMetadata(base, name = 'LTI test harness') {
 
 // Registration initiation is a capability issued by an authenticated operator.
 // Keep platform-supplied tokens in bounded, expiring memory, never in captured data.
-export function dynamicRegistration({ base, request, platformFields, platforms, save, clock = Date.now }) {
+export function dynamicRegistration({ base, request, platformFields, platforms, launchPaths, save, clock = Date.now }) {
   const tickets = new Map();
   function pending(id) {
     const p = tickets.get(id);
@@ -58,7 +59,8 @@ export function dynamicRegistration({ base, request, platformFields, platforms, 
     insist(token.length <= 16000 && !/[\r\n]/.test(token), 'Invalid registration token');
     if (p.discovery) insist(p.discovery === discovery && p.token === token, 'Registration link already bound to another initiation');
     p.discovery = discovery; p.token = token;
-    return { name: p.name, discovery, origins: p.origins, metadata: clientMetadata(base, p.name) };
+    p.metadata = clientMetadata(base, p.name, launchPaths()); // What the operator confirms is what gets sent.
+    return { name: p.name, discovery, origins: p.origins, metadata: p.metadata };
   }
   async function complete(id) {
     const p = pending(id);
@@ -83,7 +85,7 @@ export function dynamicRegistration({ base, request, platformFields, platforms, 
       insist(Array.isArray(config[key]) && config[key].includes(required), `Platform does not support ${required}`);
     }
     insist(config[PLATFORM_CONFIG] && typeof config[PLATFORM_CONFIG].product_family_code === 'string', 'Missing LTI platform configuration');
-    const requested = clientMetadata(base, p.name);
+    const requested = p.metadata;
     const response = await json(config.registration_endpoint, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(p.token ? { Authorization: `Bearer ${p.token}` } : {}) },
       body: JSON.stringify(requested),
