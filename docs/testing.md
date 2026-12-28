@@ -68,6 +68,13 @@ and the Moodle mobile app launch path. Confirm actual gradebook updates, not jus
 HTTP responses. Record the exact Moodle version and deployment configuration.
 A fresh upstream-main browser pass is recorded in [current-main validation](moodle-main-validation.md), including Deep Linking and teacher submission review. The separate [development-baseline validation](moodle-validation.md) retains its branch-specific failures. MDL-89973 still reproduces on main; mobile remains unverified.
 
+## Moodle test data
+
+Run the [test data script](moodle.md#test-data-script) on each Moodle branch, then run
+it again. The second run must print the same ids. Only `lti2Status` changes, from
+`created` to `reused`. Then register the harness with the printed values, launch each
+activity and check the grades in the Moodle user report.
+
 ## moodle-docker and provisional scores
 
 Use the [optional service fragment](../integrations/moodle-docker/README.md) with the

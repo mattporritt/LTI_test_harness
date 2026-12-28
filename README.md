@@ -316,6 +316,11 @@ link_memberships_url=$LtiLink.memberships.url
 
 This works for LTI 1.3 and LTI 1.1 tools. See [Memberships](docs/api.md#memberships).
 
+## Optional: create Moodle test data
+
+A script creates tools, activities, courses and users on a test site, before or after
+LTI moves to core. See [test data script](docs/moodle.md#test-data-script).
+
 ## Optional: compare a branch with main
 
 Label the launches of a test run, export the run and compare it with another one.
