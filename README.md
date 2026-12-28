@@ -142,7 +142,8 @@ The [dynamic registration guide](docs/dynamic-registration.md) and
 [real Moodle validation](docs/dynamic-registration-validation.md) cover API automation,
 missing deployment IDs, trusted origins, failures and limitations. If a platform
 returns no deployment ID, fill the **Deployment required** form in harness admin
-before launching. Client updates/re-registration are not implemented.
+before launching. If you choose **Update** on an existing tool in Moodle, the harness
+updates the saved platform with the same issuer and client ID. It does not add a second one.
 
 ### Manual registration
 
@@ -211,9 +212,12 @@ The development branch may use `/ltix/` instead. Do not copy client/deployment I
 from this README or another installation. Preserve exact URL spelling, scheme,
 port and issuer trailing-slash behaviour; the harness validates them.
 
-Registrations are immutable in this version. If you entered an incorrect value,
-create a fresh Moodle tool/client and register its corrected details. Avoid resetting
-an existing harness volume: that also deletes keys, registrations and captured tests.
+To correct a value, or to move to new endpoints after a Moodle upgrade, open **Edit
+platform** under **Registrations** on the admin page. You can change the name, URLs,
+deployment IDs and trusted origins. The issuer and client ID are fixed. LTI 1.1
+consumers have the same form for the name, secret and origins. See
+[editing registrations](docs/api.md#edit-a-registration). Don't reset an existing
+harness volume: that also deletes keys, registrations and captured tests.
 
 ## 4. Create and launch a test activity
 
@@ -454,7 +458,7 @@ The separate [development-baseline results](docs/moodle-validation.md) retain it
 core_ltix failures. MDL-89973 remains reproducible on main. Fresh-install results do
 not prove stored-URL migration, backup/restore, course copy or mobile interoperability.
 Platform mode was exercised against Moodle's tool side; see its
-[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 re-registration and other 2.0 services (registration, launches and Tool Settings are supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), registration updates, multiple-item selection,
+[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 re-registration and other 2.0 services (registration, launches and Tool Settings are supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), multiple-item selection,
 `ContentItemUpdateRequest` and Asset Processor are not implemented.
 
 ## Configuration, persistence and development

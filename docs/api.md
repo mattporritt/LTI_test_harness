@@ -10,8 +10,10 @@ JWKS endpoint are unauthenticated.
 | --- | --- | --- |
 | GET | `/api/platforms` | Registered LTI 1.3 platforms |
 | POST | `/api/platforms` | Register platform (201); duplicate issuer/client is 409 |
+| POST | `/api/platforms/{id}` | [Edit a platform](#edit-a-registration); 404 if unknown |
 | GET | `/api/consumers` | LTI 1.1 consumers, shared secrets omitted |
 | POST | `/api/consumers` | Register consumer (201), secret redacted in response |
+| POST | `/api/consumers/{id}` | [Edit a consumer](#edit-a-registration), secret redacted; 404 if unknown |
 | GET | `/api/launches` | Launches, claims, saved line item URL, action histories |
 | GET | `/api/launches/{id}` | One captured launch |
 | POST | `/api/launches/{id}/actions` | Execute an action |
@@ -145,9 +147,39 @@ For LTI 1.1:
 ```
 
 POST this object to `/api/consumers` and configure the same key and secret on the
-platform. The launch URL is `/lti/launch` for both versions. Platform registrations
-are intentionally immutable in v0.1; use a new client ID or reset the isolated data
-volume to replace one. Do not reset the volume during stored-URL upgrade tests.
+platform. The launch URL is `/lti/launch` for both versions.
+
+## Edit a registration
+
+`POST /api/platforms/{id}` changes a saved LTI 1.3 platform. `{id}` is the harness
+record `id` from `/api/platforms`, not the client ID. Send only what changes:
+
+```json
+{"authUrl":"https://lms.example.test/ltix/auth.php","tokenUrl":"https://lms.example.test/ltix/token.php","jwksUrl":"https://lms.example.test/ltix/certs.php"}
+```
+
+| Field | Notes |
+| --- | --- |
+| `name`, `authUrl`, `tokenUrl`, `jwksUrl` | Kept if not sent |
+| `deploymentIds` | Array or comma separated string. Replaces the list |
+| `serviceOrigins` | Array or comma separated string. Replaces the trusted origins. The issuer and URL origins are always trusted. If not sent, every trusted origin is kept |
+| `issuer`, `clientId` | Optional, and must match the saved values |
+
+The result is 200 with the saved platform. A changed issuer or client ID, an unknown
+field or a bad value is 400 and changes nothing.
+
+`POST /api/consumers/{id}` changes an LTI 1.1 consumer. Fields are `name`, `secret`
+and `serviceOrigins`. A missing or blank `secret` keeps the current one. `key` is
+optional and must match. `serviceOrigins` replaces the list.
+
+Editing does not change the harness keys, stored launches or the service URLs in
+them. Later actions on an old launch use the new token URL or secret, and the old
+service URL. If you remove that URL's origin, the action is refused. The admin page
+has an edit form for each platform and consumer.
+
+Dynamic registration also updates a platform. See
+[the guide](dynamic-registration.md#update-an-existing-tool). Manual registration of
+a known issuer and client ID is still 409.
 
 ## Actions
 

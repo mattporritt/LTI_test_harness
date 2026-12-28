@@ -29,7 +29,7 @@ node _smoke_test/platform.js
 The fixture binds port 8092 and is a **synthetic platform**, not part of the tool
 image. Linux Docker needs a host gateway mapping for `host.docker.internal`.
 Keep it isolated to your local development machine. Use an empty dedicated volume
-on the first run; the registration is immutable and subsequent runs reuse it.
+on the first run; subsequent runs reuse the registration.
 
 1. Open `http://localhost:8092/`. It displays the exact platform registration values.
 2. Open `http://localhost:8089/admin`, sign in as `admin` with
@@ -82,6 +82,17 @@ Follow the [dynamic registration browser sequence](dynamic-registration.md#moodl
 including Pending → Activate and a learner launch/grade. `npm test` also exercises
 an independent discovery/registration server followed by a signed LTI launch, plus
 rejection, token handling, replay and pending-deployment cases.
+
+## Editing and updating registrations
+
+`npm test` covers these in `test/registration-update.test.js`. Against a real Moodle:
+
+1. Register, launch as a student and send a grade.
+2. Edit the platform in harness admin. On a site upgraded to the core_ltix endpoints,
+   change `/mod/lti/` to `/ltix/` in the three platform URLs.
+3. Send a grade from the old launch, then launch again. Check the gradebook.
+4. In Moodle, use a new registration link and choose **Update** on the tool. Check
+   that the harness shows one platform, updated.
 
 ## LTI 2.0 tool proxy registration
 

@@ -26,7 +26,7 @@ export function clientMetadata(base, name = 'LTI test harness') {
 
 // Registration initiation is a capability issued by an authenticated operator.
 // Keep platform-supplied tokens in bounded, expiring memory, never in captured data.
-export function dynamicRegistration({ base, request, platformData, platforms, save, clock = Date.now }) {
+export function dynamicRegistration({ base, request, platformFields, platforms, save, clock = Date.now }) {
   const tickets = new Map();
   function pending(id) {
     const p = tickets.get(id);
@@ -91,13 +91,26 @@ export function dynamicRegistration({ base, request, platformData, platforms, sa
     insist(typeof response.client_id === 'string' && response.client_id.length > 0, 'Registration response missing client_id', 502);
     const deployment = response[TOOL_CONFIG]?.deployment_id;
     insist(deployment === undefined || (typeof deployment === 'string' && deployment.length > 0), 'Invalid deployment_id in registration response', 502);
-    const platform = platformData({
+    const fields = platformFields({
       name: p.name, issuer: config.issuer, clientId: response.client_id, deploymentIds: deployment ? [deployment] : [],
       authUrl: config.authorization_endpoint, tokenUrl: config.token_endpoint, jwksUrl: config.jwks_uri, serviceOrigins: p.origins,
     }, true);
-    platform.dynamicRegistration = { grantedScopes: typeof response.scope === 'string' ? response.scope : '', deploymentPending: !deployment };
-    platforms.push(platform); save();
-    return { platform, requested };
+    // A known issuer and client is a platform updating the tool: change that record in place.
+    let platform = platforms.find(p => p.issuer === fields.issuer && p.clientId === fields.clientId);
+    const updated = Boolean(platform);
+    if (updated) {
+      // Origins are only added, and deployments only replaced when one is sent, so earlier launches keep working.
+      Object.assign(platform, fields, {
+        deploymentIds: deployment ? [deployment] : platform.deploymentIds,
+        origins: [...new Set([...platform.origins, ...fields.origins])], updatedAt: new Date(clock()).toISOString(),
+      });
+    } else {
+      platform = { id: randomUUID(), ...fields };
+      platforms.push(platform);
+    }
+    platform.dynamicRegistration = { grantedScopes: typeof response.scope === 'string' ? response.scope : '', deploymentPending: !platform.deploymentIds.length };
+    save();
+    return { platform, requested, updated };
   }
   return { issue, initiate, complete };
 }

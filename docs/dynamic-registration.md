@@ -24,8 +24,8 @@ systems must trust each other's certificates and reach the same advertised URLs.
 4. In Moodle **Manage tools**, paste that URL into **Tool URL** and click
    **Add LTI Advantage**. Do not paste the tool's `/lti/launch` URL here.
 5. If Moodle finds another tool on the same domain, choose **Register as a new
-   external tool** for an isolated test. Updating an existing client is outside
-   this feature's scope; do not select Update for an existing tool.
+   external tool** for a separate client, or **Update** to
+   [change an existing one](#update-an-existing-tool).
 6. In the harness confirmation screen, check the displayed discovery URL, approved
    origins and requested configuration, then click **Register tool**.
 7. Expect **Dynamic registration complete**, a client ID and **Deployment saved**.
@@ -47,6 +47,27 @@ If the platform returns no deployment ID, the client is saved with
 form in harness administration. Copy the actual deployment ID(s) from your LMS
 into that form and save before launching. Unknown deployments remain rejected;
 the harness never trusts the first received deployment automatically.
+
+## Update an existing tool
+
+Create a new registration link and paste it into Moodle as above. When Moodle lists
+the existing tools, choose **Update**, then confirm in the harness. Moodle keeps the
+client ID. The harness finds the platform with the same issuer and client ID and
+updates it. It shows **Client ... updated**.
+
+| Saved value | On update |
+| --- | --- |
+| Harness record `id`, issuer, client ID | Unchanged |
+| Name | The name given to the new link |
+| Authentication, token and keyset URLs | From platform discovery |
+| Deployment ID | Replaced if the response has one, otherwise kept |
+| Trusted origins | New ones are added. None are removed |
+| Granted scopes | From the response |
+
+Stored launches and their service URLs don't change. A failed exchange changes
+nothing in the harness. Moodle may already have saved its side, so create a new link
+and update again. This is Moodle's flow: it repeats the registration request. The
+harness does not use the OIDC client configuration endpoint.
 
 ## Automation
 
@@ -104,8 +125,7 @@ non-empty string; IDs are not guessed from counters or URLs.
   This avoids blindly reusing a one-time platform token after a timeout/partial result.
 - A completion failure after the platform has accepted a client can require manual
   cleanup/reconciliation in the platform. There is no distributed rollback.
-- This feature registers **new** clients. OIDC client-configuration GET/PUT updates,
-  re-registration of an existing Moodle tool, LTI 2.0 and certification are excluded.
+- OIDC client-configuration GET/PUT updates, LTI 2.0 and certification are excluded.
   `/registration` remains the public manual-endpoint JSON; it is not a dynamic
   registration initiation URL.
 
