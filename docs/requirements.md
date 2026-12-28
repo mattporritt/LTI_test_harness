@@ -16,7 +16,8 @@ tools; it does not modify Moodle or integrate its PHPUnit/Behat configuration au
 
 ## Expected behaviour
 
-- Register multiple LTI 1.3 platforms and LTI 1.1 consumers from UI or JSON API.
+- Register multiple LTI 1.3 platforms and LTI 1.1 consumers from UI or JSON API, and edit
+  them later. The issuer, client ID and consumer key stay fixed.
 - Verify launches before exposing received claims. Refuse invalid signatures,
   stale/replayed messages, unknown deployments, mismatched audiences and targets. Accept valid anonymous launches and empty role arrays.
 - Work without third-party cookies or browser storage, including iframe launches.
