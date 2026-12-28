@@ -162,6 +162,8 @@ test('the browser forms produce each shape', async () => {
     { type: 'ltiResourceLink', title: 'First', url: launchURL, custom: { harness_content: 'quiz', a: '1', b: 'x=y' }, window: { width: 300 }, lineItem: { scoreMaximum: 7, resourceId: 'r', submissionReview: { url: launchURL, label: 'Review harness submission' } } },
     { type: 'ltiResourceLink', title: 'Tenth', url: launchURL, custom: { harness_content: 'echo' }, iframe: {} },
   ]);
+  const both = formClaims(await submit({ shape: 'items', item1_include: 'on', msg: 'With items', errormsg: 'And an error' }));
+  assert.equal(both[DL + 'content_items'].length, 1); assert.equal(both[DL + 'msg'], 'With items'); assert.equal(both[DL + 'errormsg'], 'And an error');
   const none = formClaims(await submit({ shape: 'none', msg: '', errormsg: 'Nope' }));
   assert.deepEqual(none[DL + 'content_items'], []); assert.equal(none[DL + 'errormsg'], 'Nope'); assert.ok(!(DL + 'msg' in none));
   assert.deepEqual(formClaims(await submit({ shape: 'raw', rawContentItems: '[{"type":"x"}]', msg: '', errormsg: '' }))[DL + 'content_items'], [{ type: 'x' }]);

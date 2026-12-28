@@ -191,8 +191,8 @@ function formItem(input, n) {
 export function deepLinkingForm(input) {
   const { action, shape } = input;
   if (action !== 'deep-link' || shape === undefined) return input;
-  if (shape === 'items') return { action, items: Array.from({ length: FORM_ITEMS }, (_, i) => i + 1).filter(n => input[`item${n}_include`] !== undefined).map(n => formItem(input, n)) };
   const messages = Object.fromEntries(['msg', 'errormsg'].filter(name => input[name]?.trim()).map(name => [name, input[name]]));
+  if (shape === 'items') return { action, items: Array.from({ length: FORM_ITEMS }, (_, i) => i + 1).filter(n => input[`item${n}_include`] !== undefined).map(n => formItem(input, n)), ...messages };
   if (shape === 'none') return { action, items: [], ...messages };
   insist(shape === 'raw', 'Unknown response shape');
   let rawContentItems;
@@ -217,7 +217,8 @@ function itemFields(n) {
 export function deepLinkingControls(actionForm) {
   const shape = value => `<input type="hidden" name="shape" value="${value}">`;
   const items = Array.from({ length: FORM_ITEMS }, (_, i) => itemFields(i + 1)).join('');
-  return `<details><summary>Return items with your own values (up to ${FORM_ITEMS})</summary>${actionForm('deep-link', shape('items') + items, 'Prepare return with these items')}<p>More than one item needs a platform that accepts multiple items.</p></details>
-  <details><summary>Return no items, a cancel message or an error</summary>${actionForm('deep-link', shape('none') + input('msg', 'Message, msg (optional)') + input('errormsg', 'Error message, errormsg (optional)'), 'Prepare return without items')}</details>
-  <details><summary>Return raw content_items (invalid message test)</summary>${actionForm('deep-link', shape('raw') + area('rawContentItems', 'content_items JSON, sent without checks') + input('msg', 'Message, msg (optional)') + input('errormsg', 'Error message, errormsg (optional)'), 'Prepare unchecked return')}<p>Use this only to test how a platform handles a bad response.</p></details>`;
+  const messages = input('msg', 'Message, msg (optional)') + input('errormsg', 'Error message, errormsg (optional)');
+  return `<details><summary>Return items with your own values (up to ${FORM_ITEMS})</summary>${actionForm('deep-link', shape('items') + items + messages, 'Prepare return with these items')}<p>More than one item needs a platform that accepts multiple items.</p></details>
+  <details><summary>Return no items, a cancel message or an error</summary>${actionForm('deep-link', shape('none') + messages, 'Prepare return without items')}</details>
+  <details><summary>Return raw content_items (invalid message test)</summary>${actionForm('deep-link', shape('raw') + area('rawContentItems', 'content_items JSON, sent without checks') + messages, 'Prepare unchecked return')}<p>Use this only to test how a platform handles a bad response.</p></details>`;
 }
