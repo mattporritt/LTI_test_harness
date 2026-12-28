@@ -122,7 +122,8 @@ export function createHarness(options = {}) {
   const dynamic = dynamicRegistration({ base, request, platformData, platforms: d.platforms, save: () => store.save() });
   const lti2 = lti2Registration({ base, request, registrations: d.lti2, replays: d.replays, save: () => store.save() });
   function setRun(input) {
-    d.run = labelName(input.run ?? null, 'run'); store.save();
+    insist(Object.hasOwn(input, 'run'), 'Send run');
+    d.run = labelName(input.run, 'run'); store.save();
     return { run: d.run ?? null };
   }
   // A field that is not sent keeps its value; empty or null clears it.
@@ -396,10 +397,12 @@ export function createHarness(options = {}) {
       insist(advertised(read), 'Required AGS scope not advertised', 403);
       result = await updateLineitem(p, call, { ...call, method: 'GET', scopes: [read], override: undefined }, update);
     } else result = await agsCall(p, call);
+    // Recorded first, so a refused line item URL does not remove the platform's answer from the history.
+    record(l, { action, result });
     if (action === 'create-lineitem' && result.success && result.response.body?.id) {
-      insist(p.origins.includes(webURL(result.response.body.id).origin), 'Returned line item origin is not registered'); l.lineitemUrl = result.response.body.id;
+      insist(p.origins.includes(webURL(result.response.body.id).origin), 'Returned line item origin is not registered'); l.lineitemUrl = result.response.body.id; store.save();
     }
-    record(l, { action, result }); return result;
+    return result;
   }
   // AGS replaces the whole line item on PUT: read it, change only what was asked, then read it back.
   async function updateLineitem(p, put, get, { changes, omit }) {

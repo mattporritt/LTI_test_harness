@@ -238,6 +238,7 @@ test('run routes refuse missing authentication and bad input', async () => {
   for (const path of ['/api/runs', '/api/runs/baseline', '/api/run', '/admin/runs/baseline']) assert.equal((await fetch(tool.base + path)).status, 401);
   assert.equal((await tool.api('/api/run', { run: 'a/b' }, 'PUT')).status, 400);
   assert.equal((await tool.api('/api/run', { run: 5 }, 'PUT')).status, 400);
+  assert.equal((await tool.api('/api/run', { name: 'typo' }, 'PUT')).status, 400);
   assert.equal((await tool.api('/api/runs/none', undefined, 'GET')).status, 404);
   assert.equal((await tool.api('/api/runs/%E0%A4%A', undefined, 'GET')).status, 404);
   const compare = data => tool.api('/api/runs/compare', data);
