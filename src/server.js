@@ -1,12 +1,14 @@
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { Store } from './store.js';
 import { dynamicRegistration } from './registration.js';
 import { platformMode } from './platform.js';
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
 import { membersRequest } from './members.js';
-import { redactResponse } from './redact.js';
+import { redactResponse, redactor } from './redact.js';
+import { labelName, scenarioOf, listRuns, exportRun, compareRuns, formatDifference, mapStrings, scrub } from './runs.js';
 import { SELECTION_REQUEST, checkSelectionRequest, selectionResponse } from './content-item.js';
 import { deepLinkingClaims, selectionShape, deepLinkingForm, deepLinkingControls } from './deep-linking.js';
 import { LINEITEM_TYPE, UPDATE_FIELDS, scopeOverride, filteredURL, newLineitemIds, lineitemChanges, omissionObservation } from './ags.js';
@@ -28,9 +30,9 @@ const scopeField = '<label>Token scope (test override)<select name="scope"><opti
 const filterFields = optional('resourceLinkId', 'Filter by resource link id (optional)') + optional('resourceId', 'Filter by resource id (optional)') + optional('tag', 'Filter by tag (optional)') + optional('limit', 'Page size (optional)', 'number') + optional('pageUrl', 'Next page URL (optional)');
 const updateFields = optional('label', 'New label (blank keeps it)') + '<label>New score maximum (blank keeps it)<input name="scoreMaximum" type="number" step="any"></label>' + optional('resourceId', 'New resource id (blank keeps it)') + optional('tag', 'New tag (blank keeps it)') + optional('omitFields', 'Omit these fields from the PUT (test only, comma separated)');
 const pretty = value => `<pre>${e(JSON.stringify(value, null, 2))}</pre>`;
-async function body(req) {
+async function body(req, limit = 1024 * 1024) {
   let text = ''; let length = 0;
-  for await (const chunk of req) { length += chunk.length; insist(length <= 1024 * 1024, 'Request too large', 413); text += chunk; }
+  for await (const chunk of req) { length += chunk.length; insist(length <= limit, 'Request too large', 413); text += chunk; }
   if ((req.headers['content-type'] || '').startsWith('application/json')) {
     try { const data = JSON.parse(text); insist(data && typeof data === 'object' && !Array.isArray(data), 'Expected object'); return data; }
     catch { insist(false, 'Invalid JSON'); }
@@ -60,13 +62,23 @@ export function createHarness(options = {}) {
   async function request(url, init = {}, origins) {
     const u = webURL(url);
     insist(origins.includes(u.origin), 'Outbound URL origin is not registered');
-    const result = await outbound(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(10000) });
-    const chunks = []; let size = 0;
-    if (result.body) for await (const chunk of result.body) { size += chunk.length; insist(size <= 2 * 1024 * 1024, 'Upstream response too large', 502); chunks.push(chunk); }
-    const text = Buffer.concat(chunks).toString();
-    insist(result.status < 300 || result.status >= 400, `Upstream redirect refused (${result.status}); stored URLs must remain usable`, 502);
+    sent.getStore()?.push(redactor(init));
+    let result; let text;
+    try {
+      result = await outbound(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(10000) });
+      const chunks = []; let size = 0;
+      if (result.body) for await (const chunk of result.body) { size += chunk.length; insist(size <= 2 * 1024 * 1024, 'Upstream response too large', 502); chunks.push(chunk); }
+      text = Buffer.concat(chunks).toString();
+      insist(result.status < 300 || result.status >= 400, `Upstream redirect refused (${result.status}); stored URLs must remain usable`, 502);
+    } catch (err) { throw Object.assign(err, { upstream: true }); }
     const response = { status: result.status, headers: Object.fromEntries(result.headers), body: text };
     return redact ? redactResponse(response, init) : response;
+  }
+  // Records an action. With redaction off, a redacted copy is kept beside it for run exports.
+  const sent = new AsyncLocalStorage();
+  function record(l, entry) {
+    if (!redact) entry.safe = mapStrings(entry.result ?? entry.error, text => sent.getStore().reduce((result, clean) => clean(result), text));
+    l.actions.push({ ...entry, at: new Date().toISOString() }); store.save();
   }
   async function requestJSON(url, init, origins) {
     const r = await request(url, init, origins);
@@ -109,6 +121,35 @@ export function createHarness(options = {}) {
   const platformSide = platformMode({ base, data: d, save: () => store.save(), requestJSON, authorize, checkOrigin, body, page, json, pretty });
   const dynamic = dynamicRegistration({ base, request, platformData, platforms: d.platforms, save: () => store.save() });
   const lti2 = lti2Registration({ base, request, registrations: d.lti2, replays: d.replays, save: () => store.save() });
+  function setRun(input) {
+    d.run = labelName(input.run ?? null, 'run'); store.save();
+    return { run: d.run ?? null };
+  }
+  // A field that is not sent keeps its value; empty or null clears it.
+  function setLabel(l, input) {
+    const changes = ['run', 'scenario'].filter(key => Object.hasOwn(input, key)).map(key => [key, labelName(input[key], key)]);
+    insist(changes.length, 'Send run, scenario or both');
+    for (const [key, value] of changes) value === undefined ? delete l[key] : l[key] = value;
+    store.save();
+    return l;
+  }
+  function compare(input) {
+    const side = (value, text, which) => {
+      if (typeof text === 'string' && text.trim()) {
+        try { return JSON.parse(text); } catch { insist(false, `${which} is not valid JSON`); }
+      }
+      insist(value, `Choose the ${which.toLowerCase()} run`);
+      return typeof value === 'string' ? exportRun(d, value, base) : value;
+    };
+    return compareRuns(side(input.reference, input.referenceExport, 'Reference'), side(input.candidate, input.candidateExport, 'Candidate'), input);
+  }
+  function runsSection() {
+    const runs = listRuns(d);
+    const choose = (name, label) => `<label>${label}<select name="${name}"><option value="">(pasted export)</option>${runs.map(r => `<option value="${e(r.run)}">${e(r.run)}</option>`).join('')}</select></label><label>${label}: or paste an export<textarea name="${name}Export"></textarea></label>`;
+    return `<section><h2>Runs</h2><p>New launches are labelled with the active run. Active run: <strong>${e(d.run || 'none')}</strong></p><form method="post" action="/admin/run"><label>Run name (blank stops labelling)<input name="run" value="${e(d.run || '')}"></label><button>Set active run</button></form>
+    <ul>${runs.map(r => `<li><a href="/admin/runs/${encodeURIComponent(r.run)}">Export ${e(r.run)}</a>: ${r.launches} launches, scenarios: ${e(r.scenarios.join(', ') || 'none')}${r.unlabelled ? `, ${r.unlabelled} without a scenario` : ''}</li>`).join('') || '<li>No runs yet</li>'}</ul></section>
+    <section><h2>Compare two runs</h2><form method="post" action="/admin/runs/compare">${choose('reference', 'Reference')}${choose('candidate', 'Candidate')}<label>URL maps for the candidate (FROM=TO, one per line)<textarea name="map"></textarea></label><label>Ignore paths (regular expressions, one per line)<textarea name="ignore"></textarea></label><label><input type="checkbox" name="strictIds" value="true"> Compare ids exactly</label><button>Compare runs</button></form></section>`;
+  }
   function registration() {
     return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, lti2_registrations: `${base}/api/lti2/registrations`, initiate_login_uri: `${base}/lti/login`, redirect_uris: [launchURL], jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: launchURL, messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.1 content selection (Content-Item 1.0)', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
   }
@@ -120,7 +161,8 @@ export function createHarness(options = {}) {
     <section><h2>LTI 2.0 tool proxy registration</h2><p class="muted">Registration only. Create a registration, then paste its URL as the registration URL in Moodle's External tool registrations and click Register.</p><form method="post" action="/admin/lti2/registrations">${field('name','Tool name','LTI test harness')}${field('origins','Trusted Moodle origins (comma separated)','','text')}<label>Tool services (one per line; default ${e(DEFAULT_TOOL_SERVICES.join(', '))})<textarea name="toolServices"></textarea></label><button>Create registration</button></form>${pretty(d.lti2.map(redactRegistration).map(({ profile, toolProxy, ...r }) => r))}</section>
     <section><h2>Registrations</h2>${pretty(d.platforms)}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}</section>
     ${platformSide.adminSection()}
-    <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>`);
+    ${runsSection()}
+    <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}${l.run ? ` · ${e(l.run)} / ${e(scenarioOf(l) || 'no scenario')}` : ''}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>`);
   }
   function sessionPage(res, l, result = '') {
     const actionForm = (action, fields, label) => `<form method="post" action="/session/${e(l.id)}/actions"><input type="hidden" name="action" value="${e(action)}">${fields}<button>${e(label)}</button></form>`;
@@ -140,22 +182,23 @@ export function createHarness(options = {}) {
       if (l.version === '1.1') controls += `<section><h2>Memberships</h2>${actionForm('members', membersFields, 'Read roster')}<p>Signed with the consumer secret. The URL comes from the launch (custom_context_memberships_url, custom_link_memberships_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section><section><h2>Service message</h2><p>Sends a signed POX message of any type, for example to reach a platform message-handler plugin, and reports whether the response is clean.</p>${actionForm('pox-message', field('messageType', 'Message type (XML element name)', 'fixture_message'), 'Send service message')}</section>`;
     }
-    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
+    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<section><h2>Run and scenario</h2><p>Scenario used for comparison: <strong>${e(scenarioOf(l) || 'none')}</strong></p><form method="post" action="/session/${e(l.id)}/label"><label>Run<input name="run" value="${e(l.run || '')}"></label><label>Scenario (blank uses the custom parameter harness_scenario)<input name="scenario" value="${e(l.scenario || '')}"></label><button>Save labels</button></form></section><details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
   }
   function tokenRequest(p, scopes) {
     const assertion = jwtSign({ iss: p.clientId, sub: p.clientId, aud: p.tokenUrl, iat: now(), exp: now() + 60, jti: randomUUID() }, d.privateKey, d.kid);
     const form = new URLSearchParams({ grant_type: 'client_credentials', client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: assertion, scope: scopes.join(' ') });
     return request(p.tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() }, p.origins);
   }
+  const fromPlatform = (condition, message, status) => { if (!condition) throw Object.assign(new Error(message), { status, upstream: true }); };
   function tokenResponse(response) {
-    insist(response.status >= 200 && response.status < 300, `Upstream HTTP ${response.status}: ${response.body.slice(0, 500)}`, 502);
-    let r; try { r = JSON.parse(response.body); } catch { insist(false, 'Upstream returned invalid JSON', 502); }
-    insist(typeof r.access_token === 'string' && r.token_type?.toLowerCase() === 'bearer', 'Invalid platform token response', 502);
+    fromPlatform(response.status >= 200 && response.status < 300, `Upstream HTTP ${response.status}: ${response.body.slice(0, 500)}`, 502);
+    let r; try { r = JSON.parse(response.body); } catch { fromPlatform(false, 'Upstream returned invalid JSON', 502); }
+    fromPlatform(typeof r.access_token === 'string' && r.token_type?.toLowerCase() === 'bearer', 'Invalid platform token response', 502);
     return r;
   }
   async function accessToken(p, scopes) {
     const r = tokenResponse(await tokenRequest(p, scopes));
-    if (r.scope) insist(scopes.every(s => r.scope.split(' ').includes(s)), 'Platform did not grant requested scope', 403);
+    if (r.scope) fromPlatform(scopes.every(s => r.scope.split(' ').includes(s)), 'Platform did not grant requested scope', 403);
     return r.access_token;
   }
   const parsed = r => { let data; try { data = JSON.parse(r.body); } catch { data = r.body; } return { status: r.status, headers: r.headers, body: data }; };
@@ -199,8 +242,8 @@ export function createHarness(options = {}) {
     }
     const r = await request(url, { method, headers: { Authorization: authorization, ...(put ? { 'Content-Type': mediaType } : { Accept: mediaType }) }, ...(put ? { body } : {}) }, origins);
     let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
-    const result = { status: r.status, contentType: r.headers['content-type'] ?? null, response, url, level, method, success: r.status >= 200 && r.status < 300 };
-    l.actions.push({ action: input.action, at: new Date().toISOString(), result }); store.save(); return result;
+    const result = { status: r.status, contentType: r.headers['content-type'] ?? null, response, url, level, method, success: r.status >= 200 && r.status < 300, request: { method, url, [put ? 'contentType' : 'accept']: mediaType, ...(put ? { body } : {}) } };
+    record(l, { action: input.action, result }); return result;
   }
   // Memberships client. LTI 1.3 launches use a bearer token; LTI 1.1 launches sign with the consumer secret.
   async function membersAction(l, input) {
@@ -220,9 +263,22 @@ export function createHarness(options = {}) {
     const r = await request(url, { method: 'GET', headers: { Authorization: authorization, Accept: accept } }, owner.origins);
     let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
     const result = { request: { method: 'GET', url, scope, accept, advertisedUrl }, response: { status: r.status, headers: r.headers, body: response }, success: r.status >= 200 && r.status < 300 };
-    l.actions.push({ action: 'members', at: new Date().toISOString(), result }); store.save(); return result;
+    record(l, { action: 'members', result }); return result;
   }
-  async function action(l, input) {
+  // A call that fails outright is still part of the history, so two runs cannot match by both losing it.
+  function action(l, input) {
+    return sent.run([], async () => {
+      try { return await perform(l, input); }
+      catch (err) {
+        if (err.upstream) {
+          const cause = err.cause?.code || (err.name === 'TimeoutError' ? 'timeout' : undefined);
+          record(l, { action: input.action, error: scrub({ status: err.status ?? null, message: `${err.message}${cause ? ` (${cause})` : ''}` }) });
+        }
+        throw err;
+      }
+    });
+  }
+  async function perform(l, input) {
     const action = input.action;
     insist(l.messageType !== SELECTION_REQUEST || action === 'deep-link', 'Choose content first; a content selection launch has no other actions');
     insist(l.messageType !== 'LtiSubmissionReviewRequest' || ['members', 'lineitems', 'lineitem', 'results'].includes(action), 'Submission review is read-only in this harness', 403);
@@ -230,7 +286,7 @@ export function createHarness(options = {}) {
       insist(l.messageType !== 'LtiDeepLinkingRequest', 'Choose content before answering');
       insist(input.answer !== undefined && String(input.answer).trim() !== '', 'Answer required');
       const result = { correct: Number(input.answer) === 4, score: Number(input.answer) === 4 ? 100 : 0 };
-      l.actions.push({ action, at: new Date().toISOString(), result }); store.save(); return result;
+      record(l, { action, result }); return result;
     }
     if (action === 'deep-link') {
       if (l.version === '1.1' && l.messageType === SELECTION_REQUEST) {
@@ -241,7 +297,7 @@ export function createHarness(options = {}) {
         insist(consumer, 'Consumer was removed');
         const result = selectionResponse({ request: l.claims, consumer, title, content: input.content || 'echo', launchURL, shape });
         // The signed fields go to the browser or API caller only; history keeps what was selected.
-        l.actions.push({ action, at: new Date().toISOString(), result: { url: result.url, contentItems: result.contentItems, ...shape?.fields } }); store.save(); return result;
+        record(l, { action, result: { url: result.url, contentItems: result.contentItems, ...shape?.fields } }); return result;
       }
       insist(l.version === '1.3' && l.messageType === 'LtiDeepLinkingRequest', 'Not a Deep Linking launch');
       const p = d.platforms.find(p => p.id === l.platformId);
@@ -252,7 +308,7 @@ export function createHarness(options = {}) {
       const target = webURL(settings.deep_link_return_url);
       insist(p.origins.includes(target.origin), 'Deep Linking return origin is not registered');
       const result = { url: settings.deep_link_return_url, JWT: jwtSign(claims, d.privateKey, d.kid), claims };
-      l.actions.push({ action, at: new Date().toISOString(), result: { claims, url: result.url } }); store.save(); return result;
+      record(l, { action, result: { claims, url: result.url } }); return result;
     }
     if (action === 'outcome') {
       insist(l.version === '1.1', 'Basic Outcomes requires LTI 1.1');
@@ -264,8 +320,8 @@ export function createHarness(options = {}) {
       insist(url && l.claims.lis_result_sourcedid, 'Launch has no outcome service');
       const xml = poxEnvelope(`<replaceResultRequest><resultRecord><sourcedGUID><sourcedId>${e(l.claims.lis_result_sourcedid)}</sourcedId></sourcedGUID><result><resultScore><language>en</language><textString>${score / 100}</textString></resultScore></result></resultRecord></replaceResultRequest>`);
       const r = await request(url, { method: 'POST', headers: { Authorization: oauthHeader('POST', url, consumer.secret, consumer.key, xml), 'Content-Type': 'application/xml' }, body: xml }, consumer.origins);
-      const result = { ...r, success: r.status >= 200 && r.status < 300 && /<(?:\w+:)?imsx_codeMajor\b[^>]*>\s*success\s*<\//.test(r.body) };
-      l.actions.push({ action, url, at: new Date().toISOString(), result }); store.save(); return result;
+      const result = { ...r, success: r.status >= 200 && r.status < 300 && /<(?:\w+:)?imsx_codeMajor\b[^>]*>\s*success\s*<\//.test(r.body), request: { method: 'POST', url, body: xml } };
+      record(l, { action, url, result }); return result;
     }
     if (action === 'pox-message') {
       // Sends an arbitrary signed POX message, for example to reach a platform's message-handler plugins.
@@ -282,8 +338,8 @@ export function createHarness(options = {}) {
       const r = await request(url, { method: 'POST', headers: { Authorization: oauthHeader('POST', url, consumer.secret, consumer.key, xml), 'Content-Type': 'application/xml' }, body: xml }, consumer.origins);
       const problems = responseProblems(r.body);
       const tag = name => r.body.match(new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>\\s*([^<]*?)\\s*</`))?.[1] ?? null;
-      const result = { ...r, messageType, success: r.status >= 200 && r.status < 300, clean: problems.length === 0, problems, codeMajor: tag('imsx_codeMajor'), description: tag('imsx_description') };
-      l.actions.push({ action, url, at: new Date().toISOString(), result }); store.save(); return result;
+      const result = { ...r, messageType, success: r.status >= 200 && r.status < 300, clean: problems.length === 0, problems, codeMajor: tag('imsx_codeMajor'), description: tag('imsx_description'), request: { method: 'POST', url, body: xml } };
+      record(l, { action, url, result }); return result;
     }
     if (action === 'settings-get' || action === 'settings-put') return settingsAction(l, input);
     if (action === 'members') return membersAction(l, input);
@@ -343,7 +399,7 @@ export function createHarness(options = {}) {
     if (action === 'create-lineitem' && result.success && result.response.body?.id) {
       insist(p.origins.includes(webURL(result.response.body.id).origin), 'Returned line item origin is not registered'); l.lineitemUrl = result.response.body.id;
     }
-    l.actions.push({ action, at: new Date().toISOString(), result }); store.save(); return result;
+    record(l, { action, result }); return result;
   }
   // AGS replaces the whole line item on PUT: read it, change only what was asked, then read it back.
   async function updateLineitem(p, put, get, { changes, omit }) {
@@ -393,6 +449,26 @@ export function createHarness(options = {}) {
       if (path.startsWith('/api') || path.startsWith('/admin')) {
         authorize(req, res); if (req.method !== 'GET') checkOrigin(req);
         if (req.method === 'GET' && path === '/admin') return adminPage(res);
+        if (req.method === 'GET' && path === '/api/run') return json(res, 200, { run: d.run ?? null });
+        if (req.method === 'PUT' && path === '/api/run') return json(res, 200, setRun(await body(req)));
+        if (req.method === 'POST' && path === '/admin/run') { setRun(await body(req)); res.writeHead(303, { Location: '/admin' }); return res.end(); }
+        if (req.method === 'GET' && path === '/api/runs') return json(res, 200, listRuns(d));
+        if (req.method === 'POST' && ['/api/runs/compare', '/admin/runs/compare'].includes(path)) {
+          const result = compare(await body(req, 16 * 1024 * 1024));
+          if (path.startsWith('/api')) return json(res, 200, result);
+          return page(res, 'Run comparison', `<section role="status"><h2>${result.equal ? 'Equal' : `${result.differences.length} difference(s)`}</h2><p>${result.scenarios.length} scenario(s), ${result.ignored} ignored.</p>${result.equal ? '' : `<pre>${e(result.differences.map(formatDifference).join('\n'))}</pre>`}<a href="/admin">Back to administration</a></section>`);
+        }
+        const runPath = path.match(/^\/(api|admin)\/runs\/([^/]+)$/);
+        if (req.method === 'GET' && runPath) {
+          let name; try { name = decodeURIComponent(runPath[2]); } catch { insist(false, 'Run not found', 404); }
+          if (runPath[1] === 'admin') res.setHeader('Content-Disposition', `attachment; filename="run-${name.replace(/[^\w.-]+/g, '-')}.json"`);
+          return json(res, 200, exportRun(d, name, base));
+        }
+        const labelPath = path.match(/^\/api\/launches\/([^/]+)\/label$/);
+        if (req.method === 'PUT' && labelPath) {
+          const l = d.launches.find(l => l.id === labelPath[1]); insist(l, 'Launch not found', 404);
+          return json(res, 200, setLabel(l, await body(req)));
+        }
         if (req.method === 'POST' && ['/api/registration-links', '/admin/registration-links'].includes(path)) {
           const input = await body(req);
           if (typeof input.origins === 'string') input.origins = input.origins.split(',').map(s => s.trim()).filter(Boolean);
@@ -513,6 +589,13 @@ export function createHarness(options = {}) {
           const { oauth_signature, ...claims } = input;
           l = store.addLaunch(proxy ? { version: '2.0', registrationId: proxy.id, messageType: input.lti_message_type, claims } : { version: '1.1', consumerId: consumer.id, messageType: input.lti_message_type, claims });
         }
+        res.writeHead(303, { Location: `/session/${l.id}` }); return res.end();
+      }
+      const sessionLabel = path.match(/^\/session\/([^/]+)\/label$/);
+      if (sessionLabel && req.method === 'POST') {
+        checkOrigin(req);
+        const l = d.launches.find(l => l.id === sessionLabel[1]); insist(l, 'Launch not found', 404);
+        setLabel(l, await body(req));
         res.writeHead(303, { Location: `/session/${l.id}` }); return res.end();
       }
       const session = path.match(/^\/session\/([^/]+)(\/actions)?$/);
