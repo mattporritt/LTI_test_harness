@@ -322,6 +322,11 @@ Label the launches of a test run, export the run and compare it with another one
 The command exits 0 when the two runs are equal and 1 when they differ, so a script
 can use it. See [comparing runs](docs/compare.md).
 
+## Optional: check stored URLs across a Moodle upgrade
+
+Two scripts save the service URLs before an upgrade and use them again after it,
+without a new launch. See the [upgrade test guide](docs/upgrade-test.md).
+
 ## Optional: LTI 1.1 content selection
 
 1. Register a consumer in `/admin` as below. Put Moodle's origin in **Trusted outcome
