@@ -8,6 +8,7 @@ import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, 
 import { membersRequest } from './members.js';
 import { redactResponse } from './redact.js';
 import { SELECTION_REQUEST, checkSelectionRequest, selectionResponse } from './content-item.js';
+import { deepLinkingClaims, selectionShape, deepLinkingForm, deepLinkingControls } from './deep-linking.js';
 import { LINEITEM_TYPE, UPDATE_FIELDS, scopeOverride, filteredURL, newLineitemIds, lineitemChanges, omissionObservation } from './ags.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
@@ -124,7 +125,7 @@ export function createHarness(options = {}) {
   function sessionPage(res, l, result = '') {
     const actionForm = (action, fields, label) => `<form method="post" action="/session/${e(l.id)}/actions"><input type="hidden" name="action" value="${e(action)}">${fields}<button>${e(label)}</button></form>`;
     let controls = '';
-    if (['LtiDeepLinkingRequest', SELECTION_REQUEST].includes(l.messageType)) controls += `<section><h2>Select test content</h2>${actionForm('deep-link', '<label>Content<select name="content"><option value="echo">Claims explorer</option><option value="quiz">One-question quiz</option></select></label><label>Title<input name="title" value="Harness activity" required></label>', 'Select content and prepare return')}</section>`;
+    if (['LtiDeepLinkingRequest', SELECTION_REQUEST].includes(l.messageType)) controls += `<section><h2>Select test content</h2>${actionForm('deep-link', '<label>Content<select name="content"><option value="echo">Claims explorer</option><option value="quiz">One-question quiz</option></select></label><label>Title<input name="title" value="Harness activity" required></label>', 'Select content and prepare return')}${deepLinkingControls(actionForm)}</section>`;
     else if (l.messageType === 'LtiSubmissionReviewRequest') {
       const user = l.claims[LTI + 'for_user'].user_id;
       const resource = l.claims[LTI + 'resource_link']?.id;
@@ -232,22 +233,21 @@ export function createHarness(options = {}) {
       l.actions.push({ action, at: new Date().toISOString(), result }); store.save(); return result;
     }
     if (action === 'deep-link') {
-      insist(['echo', 'quiz'].includes(input.content || 'echo'), 'Unknown content');
-      const title = String(input.title || 'Harness activity').slice(0, 200);
       if (l.version === '1.1' && l.messageType === SELECTION_REQUEST) {
+        const shape = selectionShape(input, l.claims, launchURL);
+        insist(shape || ['echo', 'quiz'].includes(input.content || 'echo'), 'Unknown content');
+        const title = String(input.title || 'Harness activity').slice(0, 200);
         const consumer = d.consumers.find(c => c.id === l.consumerId);
         insist(consumer, 'Consumer was removed');
-        const result = selectionResponse({ request: l.claims, consumer, title, content: input.content || 'echo', launchURL });
+        const result = selectionResponse({ request: l.claims, consumer, title, content: input.content || 'echo', launchURL, shape });
         // The signed fields go to the browser or API caller only; history keeps what was selected.
-        l.actions.push({ action, at: new Date().toISOString(), result: { url: result.url, contentItems: result.contentItems } }); store.save(); return result;
+        l.actions.push({ action, at: new Date().toISOString(), result: { url: result.url, contentItems: result.contentItems, ...shape?.fields } }); store.save(); return result;
       }
       insist(l.version === '1.3' && l.messageType === 'LtiDeepLinkingRequest', 'Not a Deep Linking launch');
       const p = d.platforms.find(p => p.id === l.platformId);
       insist(p, 'Platform was removed');
       const settings = l.claims[DL + 'deep_linking_settings'];
-      insist(settings?.accept_types?.includes('ltiResourceLink'), 'Platform does not accept ltiResourceLink');
-      const claims = { iss: p.clientId, aud: p.issuer, iat: now(), exp: now() + 300, nonce: randomUUID(), [LTI + 'deployment_id']: l.claims[LTI + 'deployment_id'], [LTI + 'message_type']: 'LtiDeepLinkingResponse', [LTI + 'version']: '1.3.0', [DL + 'content_items']: [{ type: 'ltiResourceLink', title, url: launchURL, custom: { harness_content: input.content || 'echo' }, lineItem: { scoreMaximum: 100, label: 'Harness grade', resourceId: 'harness-quiz', tag: 'harness', submissionReview: { url: launchURL, label: 'Review harness submission' } } }] };
-      if (settings.accept_lineitem === false) delete claims[DL + 'content_items'][0].lineItem;
+      const claims = { iss: p.clientId, aud: p.issuer, iat: now(), exp: now() + 300, nonce: randomUUID(), [LTI + 'deployment_id']: l.claims[LTI + 'deployment_id'], [LTI + 'message_type']: 'LtiDeepLinkingResponse', [LTI + 'version']: '1.3.0', ...deepLinkingClaims(input, settings, launchURL) };
       if (settings.data !== undefined) claims[DL + 'data'] = settings.data;
       const target = webURL(settings.deep_link_return_url);
       insist(p.origins.includes(target.origin), 'Deep Linking return origin is not registered');
@@ -523,7 +523,7 @@ export function createHarness(options = {}) {
           checkOrigin(req); const input = await body(req);
           // In the update form a blank field means "keep the current value".
           if (input.action === 'update-lineitem') for (const name of UPDATE_FIELDS) if (input[name] === '') delete input[name];
-          const result = await action(l, input);
+          const result = await action(l, deepLinkingForm(input));
           const returnForm = result.JWT ? formPost(result.url, { JWT: result.JWT }) + pretty(result.claims) : result.fields ? formPost(result.url, result.fields) + pretty(result.contentItems) : null;
           return sessionPage(res, l, returnForm ?? pretty(result));
         }
