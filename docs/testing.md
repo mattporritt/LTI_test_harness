@@ -173,6 +173,22 @@ Against a real Moodle, follow the
 [README steps](../README.md#optional-lti-11-content-selection). Then save the
 activity, launch it as a student, send an outcome grade and check the gradebook.
 
+## Response shapes
+
+`npm test` covers these in `test/deep-linking.test.js`, for LTI 1.3 and 1.1, by API
+and by browser form. Against a real Moodle, open the activity settings, click
+**Select content**, and for each try:
+
+1. Return three items with different titles, custom parameters, icons and grade
+   items, one with no grade item. Click **Save and return to course**. Check each
+   activity and its grade item, then launch one as a student.
+2. Return no items, then with `msg`, then with `errormsg`.
+3. Return raw `content_items` such as `"broken"` and check the error Moodle shows.
+
+Before MDL-91041, Moodle passes the returned items to `js_call_amd`. With developer
+debugging shown on screen, several items are too large for it and the return page
+shows that notice instead. Set `$CFG->debugdisplay = 0` to test several items there.
+
 ## Platform mode
 
 `npm test` includes `test/platform.test.js`, which runs the harness as a platform

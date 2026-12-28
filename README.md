@@ -274,6 +274,13 @@ The exact requested URL and payload appear in the action result/history.
 Select **Claims explorer** instead when you want a resource that only displays
 launch claims. Deep Linking advertises a grade line item and submission-review URL.
 
+### Return other responses
+
+Under the selector, the harness can also return up to ten items with their own
+values, no items with a message or an error, or raw `content_items` for invalid
+response tests. The same options are in the `deep-link` API action. See
+[response shapes](docs/api.md#response-shapes).
+
 ### Review the student's submission
 
 After the student has answered the deep-linked quiz:
@@ -317,7 +324,8 @@ This works for LTI 1.3 and LTI 1.1 tools. See [Memberships](docs/api.md#membersh
 5. Expect Moodle to show **Content selected** and fill in the activity name. Save it.
 
 To set the maximum grade from the selected content, set **Accept grades from the
-tool** to **Delegate to teacher** or **Always**. See
+tool** to **Delegate to teacher** or **Always**. The other
+[response shapes](docs/api.md#response-shapes) work here too. See
 [LTI 1.1 content selection](docs/api.md#lti-11-content-selection).
 
 ## Optional: LTI 1.1 and automated checks
@@ -421,10 +429,10 @@ service not offered, bad signature) are recorded in the
 
 | Feature | Coverage |
 | --- | --- |
-| LTI 1.1 | HMAC-SHA1 launches, signed Basic Outcomes grade return and single-item content selection (Content-Item 1.0) |
+| LTI 1.1 | HMAC-SHA1 launches, signed Basic Outcomes grade return and content selection (Content-Item 1.0) |
 | Dynamic registration | New LTI 1.3 clients, discovered endpoints, automatic deployment storage, scoped one-use links |
 | LTI 1.3 | OIDC, RS256 verification, issuer/client/deployment/target checks, one-use state/nonce |
-| Deep Linking 2.0 | Single-resource signed response, preserved data and grade line item |
+| Deep Linking 2.0 | Signed responses with no, one or several resource links, messages and errors, preserved data and grade line items |
 | AGS 2.0 / NRPS 2.0 | Create, read, update, delete and filter line items, send scores for any user, read results, read memberships; pagination via API |
 | Memberships | Context and link rosters, NRPS 2.0 or LIS v2 format, role filter, page size and `rlid`; LTI 1.3 (bearer token) and LTI 1.1 (OAuth signed) |
 | Submission Review | Matching local learner answers, preserved for_user, read-only view |

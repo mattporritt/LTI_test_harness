@@ -26,12 +26,13 @@ export function acceptsMediaType(accept, type) {
   return false;
 }
 
-/** Build the signed ContentItemSelection form. One item satisfies either value of accept_multiple. */
-export function selectionResponse({ request, consumer, title, content, launchURL }) {
-  insist(acceptsMediaType(request.accept_media_types, LTI_LINK_TYPE), `Platform does not accept ${LTI_LINK_TYPE}`);
+/** Build the signed ContentItemSelection form. Without a shape it returns one item, which satisfies either value of accept_multiple. */
+export function selectionResponse({ request, consumer, title, content, launchURL, shape }) {
+  // A raw or empty response is sent whatever the platform accepts.
+  insist((shape && !shape.items) || acceptsMediaType(request.accept_media_types, LTI_LINK_TYPE), `Platform does not accept ${LTI_LINK_TYPE}`);
   const url = request.content_item_return_url;
   insist(consumer.origins.includes(webURL(url).origin), 'Content item return origin is not registered');
-  const contentItems = {
+  const contentItems = shape ? shape.contentItems : {
     '@context': 'http://purl.imsglobal.org/ctx/lti/v1/ContentItem',
     '@graph': [{
       '@type': 'LtiLinkItem', mediaType: LTI_LINK_TYPE, title, url: launchURL, custom: { harness_content: content },
@@ -44,6 +45,7 @@ export function selectionResponse({ request, consumer, title, content, launchURL
   };
   const fields = {
     lti_message_type: 'ContentItemSelection', lti_version: request.lti_version, content_items: JSON.stringify(contentItems),
+    ...shape?.fields,
     // data is opaque and only returned when the request had it.
     ...(request.data === undefined ? {} : { data: request.data }),
     oauth_consumer_key: consumer.key, oauth_nonce: randomUUID(), oauth_timestamp: String(Math.floor(Date.now() / 1000)),
