@@ -191,10 +191,9 @@ of them as redirect URIs. After you add a name, add its URL to the tool's redire
 URIs in the platform, or [update the registration](dynamic-registration.md#update-an-existing-tool).
 
 LTI 1.1 and 2.0 signatures include the query string as OAuth 1.0 says
-([RFC 5849](https://www.rfc-editor.org/rfc/rfc5849) section 3.4.1.3.1). Moodle signs
-once a query parameter that it sends in both the URL and the form, so the harness
-refuses a Moodle 1.1 or 2.0 launch with a query as `Invalid OAuth signature`. Use a
-launch name instead of a query for those versions.
+([RFC 5849](https://www.rfc-editor.org/rfc/rfc5849) section 3.4.1.3.1). A parameter
+sent in both the URL and the form counts twice. Moodle leaves URL parameters out of
+the form, so its launches with a query are accepted.
 
 ## Edit a registration
 
