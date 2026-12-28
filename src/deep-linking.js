@@ -191,6 +191,7 @@ function formItem(input, n) {
 export function deepLinkingForm(input) {
   const { action, shape } = input;
   if (action !== 'deep-link' || shape === undefined) return input;
+  insist(Object.values(input).every(value => typeof value === 'string'), 'Form fields must be text');
   const messages = Object.fromEntries(['msg', 'errormsg'].filter(name => input[name]?.trim()).map(name => [name, input[name]]));
   if (shape === 'items') return { action, items: Array.from({ length: FORM_ITEMS }, (_, i) => i + 1).filter(n => input[`item${n}_include`] !== undefined).map(n => formItem(input, n)), ...messages };
   if (shape === 'none') return { action, items: [], ...messages };

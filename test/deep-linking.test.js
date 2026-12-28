@@ -169,6 +169,8 @@ test('the browser forms produce each shape', async () => {
   assert.deepEqual(formClaims(await submit({ shape: 'raw', rawContentItems: '[{"type":"x"}]', msg: '', errormsg: '' }))[DL + 'content_items'], [{ type: 'x' }]);
   assert.match(await submit({ shape: 'raw', rawContentItems: '[' }), /must be JSON/);
   assert.match(await submit({ shape: 'other' }), /Unknown response shape/);
+  const json = await fetch(`${base}/session/${id}/actions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'deep-link', shape: 'none', msg: 5 }) });
+  assert.equal(json.status, 400);
   assert.match(await submit({ shape: 'items', item1_include: 'on', item1_grade: 'custom', item1_scoreMaximum: 'abc' }), /positive number/);
 });
 

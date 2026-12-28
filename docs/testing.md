@@ -185,6 +185,10 @@ and by browser form. Against a real Moodle, open the activity settings, click
 2. Return no items, then with `msg`, then with `errormsg`.
 3. Return raw `content_items` such as `"broken"` and check the error Moodle shows.
 
+Before MDL-91041, Moodle passes the returned items to `js_call_amd`. With developer
+debugging shown on screen, several items are too large for it and the return page
+shows that notice instead. Set `$CFG->debugdisplay = 0` to test several items there.
+
 ## Platform mode
 
 `npm test` includes `test/platform.test.js`, which runs the harness as a platform
