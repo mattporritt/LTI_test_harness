@@ -153,8 +153,12 @@ updates the saved platform with the same issuer and client ID. It does not add a
 
 As a Moodle administrator:
 
-1. Open **Site administration → Plugins → Activity modules → External tool → Manage tools**.
-   On upstream Moodle, the direct path is `/mod/lti/toolconfigure.php`.
+1. Open **Manage tools**. Its place depends on where LTI lives on your site:
+
+   - LTI in `mod_lti` (Moodle 5.3 and current main): **Site administration → Plugins →
+     Activity modules → External tool → Manage tools**, or `/mod/lti/toolconfigure.php`.
+   - LTI in core (`core_ltix`): **Site administration → LTI → Manage tools**, or
+     `/ltix/toolconfigure.php`.
 2. Click **configure a tool manually**. Use this route for manual registration; **Add LTI Advantage** instead needs the
    one-use URL from the dynamic flow above.
 3. Complete the fields below, replacing `TOOL_ORIGIN` with your `PUBLIC_URL`.
@@ -209,9 +213,10 @@ In `$PUBLIC_URL/admin`, under **Register an LTI 1.3 platform**, enter:
 Click **Register platform**. The registered Moodle platform should appear on the
 admin page. Registration is required in **both systems** before a launch can work.
 
-For upstream main at `https://webserver.test`, the platform endpoints are normally
-`https://webserver.test/mod/lti/auth.php`, `/mod/lti/token.php` and `/mod/lti/certs.php`.
-The development branch may use `/ltix/` instead. Do not copy client/deployment IDs
+For a site at `https://webserver.test` with LTI in `mod_lti`, the platform endpoints are
+normally `https://webserver.test/mod/lti/auth.php`, `/mod/lti/token.php` and
+`/mod/lti/certs.php`. With LTI in core they are `/ltix/auth.php`, `/ltix/token.php` and
+`/ltix/certs.php`. Copy the values your site displays. Do not copy client/deployment IDs
 from this README or another installation. Preserve exact URL spelling, scheme,
 port and issuer trailing-slash behaviour; the harness validates them.
 
@@ -432,7 +437,8 @@ LTI 2.0 support (see [API](docs/api.md#lti-20-tool-proxy-registration) and [test
 1. Create a registration: `POST /api/lti2/registrations` with `{"name": "...", "origins": ["https://your-moodle"]}`,
    or use the **LTI 2.0 tool proxy registration** form in `/admin`. Optional `toolServices` overrides the
    service list sent in the tool proxy (`["tcp:NoSuchService"]` reproduces MDL-90477).
-2. In Moodle, open **Manage external tool registrations**, configure a registration with the returned
+2. In Moodle, open **Manage external tool registrations** (`/mod/lti/toolproxies.php`, or
+   `/ltix/toolproxies.php` with LTI in core), configure a registration with the returned
    `registrationUrl`, select the `basic-lti-launch-request` capability and the *Tool Proxy* service, and click Register.
 3. Expect it under **Accepted** (default config). Read the captured request/response with
    `GET /api/lti2/registrations/{id}`. Moodle must forward the Authorization header to PHP.
