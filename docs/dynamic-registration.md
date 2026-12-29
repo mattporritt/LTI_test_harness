@@ -48,6 +48,24 @@ form in harness administration. Copy the actual deployment ID(s) from your LMS
 into that form and save before launching. Unknown deployments remain rejected;
 the harness never trusts the first received deployment automatically.
 
+## Choose messages and placements
+
+Under **Dynamic registration** on the admin page, set **Messages** to **Only the
+messages below** and fill in up to four messages. Leave them all blank to request no
+messages. The API takes up to 10: see the [API guide](api.md#choose-messages-and-placements).
+The admin page and the completion page then show what was requested and what the
+response holds.
+
+The [specification](https://www.imsglobal.org/spec/lti-dr/v1p0) lets a tool suggest
+placements. The platform may choose others, and may add its own names.
+
+Moodle (checked on the MDL-90283 and MDL-91041 branches):
+
+- It reads only `LtiDeepLinkingRequest`, and only its `target_link_uri`.
+- It ignores placements, labels, icons and message custom parameters.
+- With several deep linking messages it keeps the last one.
+- Its response never lists placements, so the harness shows **not stated**.
+
 ## Update an existing tool
 
 Create a new registration link and paste it into Moodle as above. When Moodle lists
@@ -62,7 +80,7 @@ updates it. It shows **Client ... updated**.
 | Authentication, token and keyset URLs | From platform discovery |
 | Deployment ID | Replaced if the response has one, otherwise kept |
 | Trusted origins | New ones are added. None are removed |
-| Granted scopes | From the response |
+| Granted scopes, request and response | Replaced by the latest registration |
 
 Stored launches and their service URLs don't change. A failed exchange changes
 nothing in the harness. Moodle may already have saved its side, so create a new link
@@ -117,9 +135,12 @@ non-empty string; IDs are not guessed from counters or URLs.
   client. HTTP is permitted for isolated Docker tests; use trusted HTTPS for the
   normal browser deployment. Never disable certificate validation.
 - Registration tokens stay in bounded, expiring process memory. They are excluded
-  from tool pages, captured action histories and persisted platform records. They
+  from tool pages, captured action histories and persisted platform records, also
+  when the platform repeats them in its response or error. They
   necessarily arrive in the platform initiation URL; protect browser history and
-  reverse-proxy logs accordingly. Returned registration-access tokens are discarded.
+  reverse-proxy logs accordingly. Returned registration access tokens and client
+  secrets are saved as `[redacted]`.
+- A refused registration shows the platform's status and the start of its response.
 - Consumption happens before network I/O. Expired, failed or used links cannot be
   retried. Create a new link and restart the platform flow after fixing the error.
   This avoids blindly reusing a one-time platform token after a timeout/partial result.
