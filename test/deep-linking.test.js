@@ -204,3 +204,164 @@ test('LTI 1.1 refusals', async () => {
   await refused(await act(files, { items: [{}] }), /does not accept/);
   assert.equal((await act(files, { items: [] })).status, 200);
 });
+
+const ALL_TYPES = ['ltiResourceLink', 'link', 'html', 'image', 'file'];
+const sample = () => ({
+  link: { type: 'link', title: 'Harness link', url: `${base}/` },
+  html: { type: 'html', title: 'Harness html', html: '<p>Harness <strong>HTML</strong> fragment</p>' },
+  image: { type: 'image', title: 'Harness image', url: `${base}/content/sample.png` },
+  file: { type: 'file', title: 'Harness file', url: `${base}/content/sample.txt`, mediaType: 'text/plain' },
+});
+const itemsOf = async response => (await claimsOf(response))[DL + 'content_items'];
+
+test('each new type is returned alone, with default values', async () => {
+  const id = await launch({ accept_types: ALL_TYPES });
+  for (const [type, expected] of Object.entries(sample())) assert.deepEqual(await itemsOf(await act(id, { type })), [expected]);
+  assert.deepEqual(await itemsOf(await act(id, { type: 'link', title: 'Mine' })), [{ ...sample().link, title: 'Mine' }]);
+  // Naming the default type keeps the original single item call.
+  assert.deepEqual(await itemsOf(await act(id, { type: 'ltiResourceLink', content: 'quiz' })), await itemsOf(await act(id, { content: 'quiz' })));
+});
+
+test('each new type carries its own values', async () => {
+  const icon = { url: 'https://tool.example.test/i.png', width: 16, height: 16 };
+  const items = [
+    { type: 'link', title: 'L', text: 'about', url: 'https://tool.example.test/page', icon, thumbnail: icon, embed: { html: '<b>x</b>' }, window: { targetName: 'w', width: 10 }, iframe: { src: 'https://tool.example.test/frame', width: 5, height: 6 } },
+    { type: 'html', title: 'H', text: 'about', html: '<i>y</i>' },
+    { type: 'image', title: 'I', url: 'https://tool.example.test/a.jpg', icon, thumbnail: icon, width: 40, height: 30 },
+    { type: 'file', title: 'F', url: 'https://tool.example.test/a.pdf', mediaType: 'application/pdf', expiresAt: '2030-01-02T03:04:05Z', icon },
+    { type: 'link', iframe: {} },
+  ];
+  const sent = await itemsOf(await act(await launch({ accept_types: ALL_TYPES }), { items }));
+  assert.deepEqual(sent.slice(0, 4), items.slice(0, 4));
+  // A link's iframe needs a src.
+  assert.deepEqual(sent[4].iframe, { src: `${base}/` });
+});
+
+test('a type the platform does not accept is refused unless the override is set', async () => {
+  const id = await launch({ accept_types: ['html'] });
+  for (const type of ['ltiResourceLink', 'link', 'image', 'file']) {
+    await refused(await act(id, { type }), new RegExp(`does not accept ${type}`));
+    await refused(await act(id, { items: [{ type }] }), new RegExp(`does not accept ${type}`));
+    assert.equal((await itemsOf(await act(id, { type, ignoreAcceptTypes: true })))[0].type, type);
+  }
+  await refused(await act(id, { items: [{ type: 'html' }, { type: 'link' }] }), /does not accept link/);
+  await refused(await act(id, {}), /does not accept ltiResourceLink/);
+  assert.equal((await itemsOf(await act(id, { ignoreAcceptTypes: true })))[0].type, 'ltiResourceLink');
+  await refused(await act(id, { type: 'link', ignoreAcceptTypes: 'yes' }), /true or false/);
+  // The override does not lift accept_multiple or the return origin.
+  await refused(await act(await launch({ accept_multiple: false }), { items: [{}, {}], ignoreAcceptTypes: true }), /multiple/);
+});
+
+test('a file also follows accept_media_types', async () => {
+  const id = await launch({ accept_types: ALL_TYPES, accept_media_types: 'image/*,application/pdf' });
+  await refused(await act(id, { type: 'file' }), /does not accept text\/plain/);
+  assert.equal((await act(id, { type: 'file', ignoreAcceptTypes: true })).status, 200);
+  assert.equal((await act(id, { items: [{ type: 'file', url: 'https://tool.example.test/a.pdf', mediaType: 'application/pdf' }, { type: 'link' }] })).status, 200);
+});
+
+test('bad values for the new types are refused', async () => {
+  const id = await launch({ accept_types: ALL_TYPES });
+  for (const [input, pattern] of [
+    [{ type: 'video' }, /Unknown item type/], [{ items: [{ type: 'video' }] }, /Unknown item type/], [{ type: 'link', content: 'quiz' }, /only applies to ltiResourceLink/],
+    [{ items: [{ type: 'link', custom: {} }] }, /Unknown item field/], [{ items: [{ type: 'html', url: 'https://a.test/' }] }, /Unknown item field/], [{ items: [{ html: 'x' }] }, /Unknown item field/],
+    [{ items: [{ type: 'link', url: '' }] }, /url must be an HTTP/], [{ items: [{ type: 'html', html: '' }] }, /html must not be empty/], [{ items: [{ type: 'link', embed: {} }] }, /embed.html/],
+    [{ items: [{ type: 'link', iframe: { src: 'javascript:1' } }] }, /iframe.src/], [{ items: [{ type: 'image', width: 0 }] }, /width must be/], [{ items: [{ type: 'image', thumbnail: {} }] }, /thumbnail.url/],
+    [{ items: [{ type: 'file', mediaType: 'text' }] }, /mediaType/], [{ items: [{ type: 'file', expiresAt: 'tomorrow' }] }, /expiresAt/], [{ items: [], type: 'link' }, /each item/],
+  ]) await refused(await act(id, input), pattern);
+});
+
+test('the forms offer accepted types and submit each one', async () => {
+  const id = await launch({ accept_types: ['html', 'file'] });
+  const page = await (await fetch(`${base}/session/${id}`)).text();
+  assert.match(page, /<option value="html" selected>html<\/option>/);
+  assert.match(page, /<option value="link" data-unaccepted disabled hidden>link \(not accepted\)<\/option>/);
+  assert.match(page, /name="ignoreAcceptTypes"/); assert.match(page, /<script src="\/deep-linking.js">/);
+  const script = await fetch(`${base}/deep-linking.js`);
+  assert.equal(script.status, 200); assert.match(await script.text(), /data-unaccepted/);
+
+  const submit = async data => (await post(`/session/${id}/actions`, { action: 'deep-link', ...data })).text();
+  // The single item form always posts a content value, which the other types do not use.
+  assert.deepEqual(formClaims(await submit({ type: 'html', content: 'echo', title: 'Harness activity' }))[DL + 'content_items'], [{ ...sample().html, title: 'Harness activity' }]);
+  assert.match(await submit({ type: 'link', content: 'echo', title: 'x' }), /does not accept link/);
+  assert.equal(formClaims(await submit({ type: 'link', content: 'echo', title: 'x', ignoreAcceptTypes: 'on' }))[DL + 'content_items'][0].type, 'link');
+  // The item fields post their lists even when the type does not use them.
+  const lists = { item1_include: 'on', item1_content: 'echo', item1_grade: 'default' };
+  for (const [type, expected] of Object.entries(sample())) {
+    const sent = formClaims(await submit({ shape: 'items', ...lists, item1_type: type, item1_title: expected.title, ignoreAcceptTypes: 'on' }))[DL + 'content_items'];
+    assert.deepEqual(sent, [expected]);
+  }
+  const extra = formClaims(await submit({ shape: 'items', ...lists, item1_type: 'link', item1_embed: '<b>e</b>', item1_thumbnail: 'https://tool.example.test/t.png', item1_iframe: 'on', item1_iframeSrc: 'https://tool.example.test/f', ignoreAcceptTypes: 'on' }))[DL + 'content_items'][0];
+  assert.deepEqual([extra.embed, extra.thumbnail, extra.iframe], [{ html: '<b>e</b>' }, { url: 'https://tool.example.test/t.png' }, { src: 'https://tool.example.test/f' }]);
+  assert.match(await submit({ shape: 'items', ...lists, item1_type: 'html', item1_url: 'https://a.test/' }), /Unknown item field/);
+});
+
+test('the sample image and file are public', async () => {
+  const image = await fetch(`${base}/content/sample.png`);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.equal(Buffer.from(await image.arrayBuffer()).subarray(1, 4).toString(), 'PNG');
+  const file = await fetch(`${base}/content/sample.txt`);
+  assert.match(file.headers.get('content-type'), /^text\/plain/);
+  assert.match(await file.text(), /sample file/);
+});
+
+test('LTI 1.1 sends each type as Content-Item 1.0 and follows accept_media_types', async () => {
+  const id = await selection({ accept_media_types: '*/*' });
+  const graph = async input => JSON.parse((await fieldsOf(await act(id, input))).content_items)['@graph'];
+  const items = [{ type: 'link' }, { type: 'html' }, { type: 'image', width: 40 }, { type: 'file', expiresAt: '2030-01-02T03:04:05Z' }];
+  const s = sample();
+  assert.deepEqual(await graph({ items }), [
+    { '@type': 'ContentItem', mediaType: 'text/html', title: s.link.title, url: s.link.url },
+    { '@type': 'ContentItem', mediaType: 'text/html', title: s.html.title, text: s.html.html },
+    { '@type': 'ContentItem', mediaType: 'image/png', title: s.image.title, url: s.image.url, placementAdvice: { presentationDocumentTarget: 'embed', displayWidth: 40 } },
+    { '@type': 'FileItem', mediaType: 'text/plain', title: s.file.title, url: s.file.url, expiresAt: '2030-01-02T03:04:05Z' },
+  ]);
+  assert.equal((await graph({ type: 'html' }))[0].mediaType, 'text/html');
+  for (const [input, pattern] of [[{ items: [{ type: 'link', embed: { html: 'x' } }] }, /no embed/], [{ items: [{ type: 'link', iframe: { src: s.link.url } }] }, /no iframe src/], [{ items: [{ type: 'html', text: 'x' }] }, /not both/]]) await refused(await act(id, input), pattern);
+
+  const links = await selection();
+  await refused(await act(links, { type: 'html' }), /does not accept text\/html/);
+  assert.equal((await act(links, { type: 'html', ignoreAcceptTypes: true })).status, 200);
+  const images = await selection({ accept_media_types: 'image/*' });
+  await refused(await act(images, {}), /does not accept/);
+  assert.equal((await act(images, { ignoreAcceptTypes: true })).status, 200);
+  const page = await (await fetch(`${base}/session/${images}`)).text();
+  assert.match(page, /<option value="image" selected>image<\/option>/);
+});
+
+test('a selection launched from a course shows its context and advertised services', async () => {
+  const claim = { [LTI + 'context']: { id: '42', title: 'Course <One>', label: 'C1' }, 'https://purl.imsglobal.org/spec/lti-ags/claim/endpoint': { lineitems: `${issuer}/lineitems`, scope: [] } };
+  const login = await fetch(`${base}/lti/login?${new URLSearchParams({ iss: issuer, login_hint: 'teacher' })}`, { redirect: 'manual' });
+  const auth = new URL(login.headers.get('location'));
+  const t = Math.floor(Date.now() / 1000);
+  const id_token = jwtSign({ iss: issuer, aud: 'client-1', sub: 'teacher', iat: t, exp: t + 300, nonce: auth.searchParams.get('nonce'), [LTI + 'deployment_id']: '1', [LTI + 'version']: '1.3.0', [LTI + 'target_link_uri']: launchURL, [LTI + 'roles']: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor'], [LTI + 'message_type']: 'LtiDeepLinkingRequest', [DL + 'deep_linking_settings']: { accept_types: ['link'], deep_link_return_url: issuer + '/return?sesskey=abc' }, ...claim }, key, 'platform-key');
+  const r = await post('/lti/launch', { state: auth.searchParams.get('state'), id_token });
+  assert.equal(r.status, 303, await r.text());
+  const page = await (await fetch(base + r.headers.get('location'))).text();
+  const context = page.slice(page.indexOf('Launch context'), page.indexOf('</table>'));
+  assert.match(context, /title: Course &lt;One&gt;/); assert.match(context, /not launched from an activity/);
+  assert.match(context, /accept_types: link/); assert.match(context, /Instructor/); assert.doesNotMatch(context, /sesskey/);
+  assert.match(page, /Read line items/); assert.match(page, /Read roster/);
+  const plain = await (await fetch(`${base}/session/${await launch()}`)).text();
+  assert.doesNotMatch(plain, /Platform services/);
+});
+
+test('the harness platform mode receives each new type', async () => {
+  const unescape = value => value.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  const formOf = html => ({ action: unescape(html.match(/<form[^>]* action="([^"]*)"/)[1]), fields: Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map(m => [unescape(m[1]), unescape(m[2])])) });
+  const submit = (url, data) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data) });
+  const side = await (await api('/api/platform', undefined, 'GET')).json();
+  const tool = await (await api('/api/platform/tools', { name: 'Itself', loginUrl: `${base}/lti/login`, redirectUris: [launchURL], jwksUrl: `${base}/.well-known/jwks.json`, clientId: 'self', deploymentId: 'd' })).json();
+  const own = await api('/api/platforms', { name: 'Own platform', issuer: side.issuer, clientId: 'self', deploymentIds: ['d'], authUrl: side.authenticationUrl, tokenUrl: side.accessTokenUrl, jwksUrl: side.keysetUrl });
+  assert.equal(own.status, 201, await own.text());
+  const created = await (await api('/api/platform/launches', { toolId: tool.id, messageType: 'LtiDeepLinkingRequest', deepLinking: { accept_types: ALL_TYPES, accept_multiple: true } })).json();
+  const start = formOf(await (await fetch(created.launchUrl)).text());
+  const login = await submit(start.action, start.fields);
+  const auth = formOf(await (await fetch(login.headers.get('location'))).text());
+  const id = (await submit(auth.action, auth.fields)).headers.get('location').split('/').pop();
+  const items = Object.values(sample());
+  const result = await (await act(id, { items })).json();
+  const returned = await submit(result.url, { JWT: result.JWT });
+  assert.equal(returned.status, 200, await returned.text());
+  const recorded = await (await api(`/api/platform/launches/${created.id}`, undefined, 'GET')).json();
+  assert.deepEqual(recorded.deepLinkingResult.contentItems, items);
+});

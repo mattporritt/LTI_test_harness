@@ -207,6 +207,23 @@ Before MDL-91041, Moodle passes the returned items to `js_call_amd`. With develo
 debugging shown on screen, several items are too large for it and the return page
 shows that notice instead. Set `$CFG->debugdisplay = 0` to test several items there.
 
+## Content types
+
+`npm test` covers each type by API and form, refusals, the override, LTI 1.1 and a
+round trip through platform mode.
+
+Against a real Moodle, add an activity, click **Select content** and:
+
+1. Check **Launch context** shows the course, and that there is no activity yet.
+2. Return the quiz. Save, launch as a student, send a grade and check the gradebook.
+3. Choose **Select content** again. The type list must offer only what Moodle accepts.
+4. Call `deep-link` with another `type` and check that the harness refuses it.
+5. Tick the override, return each other type and record what Moodle does with it.
+
+For a platform that accepts every type, use platform mode: create a Deep Linking
+launch with `"deepLinking":{"accept_types":["ltiResourceLink","link","html","image","file"],"accept_multiple":true}`
+and read the items from `GET /api/platform/launches/{id}`.
+
 ## Platform mode
 
 `npm test` includes `test/platform.test.js`, which runs the harness as a platform

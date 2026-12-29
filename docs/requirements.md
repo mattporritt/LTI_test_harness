@@ -22,9 +22,10 @@ tools; it does not modify Moodle or integrate its PHPUnit/Behat configuration au
   stale/replayed messages, unknown deployments, mismatched audiences and targets. Accept valid anonymous launches and empty role arrays.
 - Work without third-party cookies or browser storage, including iframe launches.
 - Select test content and return a signed Deep Linking 2.0 resource link, or an LTI 1.1
-  `ContentItemSelection`, with `data` preserved. Return no, one or several links with
-  chosen values and grade items, a message or an error. Send invalid content items
-  only as an explicit test option.
+  `ContentItemSelection`, with `data` preserved. Return no, one or several resource
+  links, links, HTML fragments, images and files with chosen values and grade items,
+  a message or an error. Send types the platform does not accept, and invalid content
+  items, only as explicit test options.
 - Invoke advertised AGS/NRPS services using scoped platform credentials. Capture
   URL, method, scope, request body and response, excluding access tokens.
 - Retain line item URLs verbatim; never rewrite `/mod/lti/` to `/ltix/`, and fail
@@ -48,8 +49,8 @@ vendor regression tools remain necessary for the rest of the 2.0 migration guard
 
 Manual and platform-initiated LTI dynamic registration of new clients are supported.
 Registration updates are excluded. Deep Linking
-and LTI 1.1 content selection (Content-Item 1.0) return LTI resource links only, not
-every accepted content type.
+and LTI 1.1 content selection (Content-Item 1.0) return resource links, links, HTML
+fragments, images and files. Other content types can only be sent as raw items.
 Basic Outcomes is supported. `ContentItemUpdateRequest` and LTI 2.0 content selection are excluded. AGS line items can
 be created, read, updated, deleted and filtered. Asset Processor remains later
 work as stated in the workplan. NRPS/AGS pagination is explicit through the API;

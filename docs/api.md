@@ -288,7 +288,7 @@ curl --fail-with-body "$TOOL_URL/api/launches/$LAUNCH_ID/actions" \
 | `action` | Additional input | Behaviour |
 | --- | --- | --- |
 | `answer` | `answer` | Store local quiz result; no grade passback |
-| `deep-link` | `content`: `echo` or `quiz`, optional `title`; or optional `items`, `msg`, `errormsg`, `rawContentItems` | Select content. LTI 1.3 returns `{url, JWT, claims}` and LTI 1.1 returns `{url, fields, contentItems}`, for a form POST to the platform. See [Response shapes](#response-shapes) and [LTI 1.1 content selection](#lti-11-content-selection) |
+| `deep-link` | `content`: `echo` or `quiz`, optional `title`, `type`, `ignoreAcceptTypes`; or optional `items`, `msg`, `errormsg`, `rawContentItems` | Select content. LTI 1.3 returns `{url, JWT, claims}` and LTI 1.1 returns `{url, fields, contentItems}`, for a form POST to the platform. See [Response shapes](#response-shapes) and [LTI 1.1 content selection](#lti-11-content-selection) |
 | `lineitems` | Optional `resourceLinkId`, `resourceId`, `tag`, `limit`, `pageUrl` | GET advertised AGS collection. See [Line items](#line-items) |
 | `create-lineitem` | Optional `label`, `resourceLinkId` (string or `null`), `resourceId`, `tag` | POST 100-point line item with review support, save returned `id` |
 | `lineitem` | Optional `lineitemUrl` | GET one line item |
@@ -354,12 +354,12 @@ session. A platform may refuse an old `oauth_timestamp`, so send it within five
 minutes. `data` is returned only when the request had it. The action history keeps
 `url` and `contentItems`, not the signed fields.
 
-With only `content` and `title`, one `LtiLinkItem` is returned. It has the title,
+With only `content` and `title`, one `LtiLinkItem` is returned (see [content types](#content-types) for the others). It has the title,
 the launch URL, the custom parameter `harness_content` and a 100 point line item.
 Other shapes are described in [Response shapes](#response-shapes). The action is
-refused when it has items and `accept_media_types` excludes
-`application/vnd.ims.lti.v1.ltilink` (wildcards and `q=0` apply), or when the
-return URL's origin is not in the consumer's `serviceOrigins`.
+refused when `accept_media_types` excludes the media type of an item (wildcards and
+`q=0` apply) and `ignoreAcceptTypes` is not set, or when the return URL's origin is
+not in the consumer's `serviceOrigins`.
 
 `ContentItemUpdateRequest` and LTI 2.0 content selection are not supported.
 
@@ -385,9 +385,48 @@ Without them, `deep-link` returns one item as before.
 | `rawContentItems` | Test option for invalid responses. See below |
 
 `msg` or `errormsg` without `items` sends no items. With any of these four fields,
-set `content` and `title` on each item, not on the action.
+set `type`, `content` and `title` on each item, not on the action.
 
-Each item takes these optional fields. Unknown fields are refused.
+### Content types
+
+`type` is `ltiResourceLink` (the default), `link`, `html`, `image` or `file`. It goes
+on each item, or on the action for a single item:
+
+```json
+{"action":"deep-link","type":"html","title":"Fragment"}
+```
+
+The platform lists what it takes in `accept_types`. An item of another type is
+refused. A `file` item with a `mediaType` must also match `accept_media_types`, when
+the platform sends it. For a refusal test, add `"ignoreAcceptTypes": true` to the
+action: the types are then sent anyway. It does not lift `accept_multiple` or the
+trusted return origin. In the inspector, tick **Offer and send types this platform
+does not accept** to choose them.
+
+Fields for each type, all optional. Unknown fields are refused.
+
+| Item field | `link` | `html` | `image` | `file` | Default and notes |
+| --- | --- | --- | --- | --- | --- |
+| `title` | yes | yes | yes | yes | `Harness link`, `Harness html` and so on. `""` leaves it out |
+| `text` | yes | yes | yes | yes | none |
+| `url` | yes | no | yes | yes | Harness home page, `/content/sample.png` or `/content/sample.txt` |
+| `html` | no | yes | no | no | A short sample fragment |
+| `icon`, `thumbnail` | yes | no | yes | yes | URL, or `{url, width, height}` |
+| `embed` | yes | no | no | no | `{html}` |
+| `window` | yes | no | no | no | `{targetName, width, height, windowFeatures}` |
+| `iframe` | yes | no | no | no | `{src, width, height}`. `src` defaults to the item URL |
+| `width`, `height` | no | no | yes | no | Positive whole numbers |
+| `mediaType` | no | no | no | yes | `text/plain` for the sample file |
+| `expiresAt` | no | no | no | yes | ISO 8601 date and time with a zone |
+
+`link`, `image`, `file` and `html` need their URL or HTML. To send one without it,
+use `rawContentItems`.
+
+The harness serves the sample image and file without authentication.
+
+### Resource link items
+
+A `ltiResourceLink` item takes these optional fields.
 
 | Item field | Default | Notes |
 | --- | --- | --- |
@@ -408,7 +447,18 @@ harness launch URL and `Review harness submission`. `"url": ""` leaves the URL o
 
 If the platform sends `accept_lineitem: false`, every line item is left out.
 
-For LTI 1.1 each item is a Content-Item 1.0 `LtiLinkItem`:
+For LTI 1.1 each item is a Content-Item 1.0 item:
+
+| `type` | Content-Item `@type` | `mediaType`, checked against `accept_media_types` |
+| --- | --- | --- |
+| `ltiResourceLink` | `LtiLinkItem` | `application/vnd.ims.lti.v1.ltilink` |
+| `link` | `ContentItem` | `text/html` |
+| `html` | `ContentItem`, the HTML in `text` | `text/html` |
+| `image` | `ContentItem` | From the URL's extension, or `image/png` |
+| `file` | `FileItem` | `mediaType`, or `application/octet-stream` |
+
+- `embed` and `iframe.src` are refused. So is `html` together with `text`.
+- `width` and `height` of an image become `placementAdvice`.
 
 - `window` or `iframe` becomes `placementAdvice`. Use only one of them.
   `windowFeatures` is refused.
@@ -422,6 +472,16 @@ For LTI 1.1 each item is a Content-Item 1.0 `LtiLinkItem`:
 the `content_items` claim in LTI 1.3, or the whole `content_items` parameter in
 LTI 1.1. It cannot be combined with `items`. The response is still signed and the
 return origin must still be trusted.
+
+## Launch context
+
+The launch inspector starts with a **Launch context** table: the course, the
+activity (or that there is none), presentation, roles, what the platform accepts and
+the custom parameters. LTI has no claim for the placement that was used. To tell
+placements apart, give each one its own custom parameter.
+
+A selection that was started from a course has no activity. When it advertises
+AGS or NRPS, the inspector shows the platform service forms on it too.
 
 ## Line items
 

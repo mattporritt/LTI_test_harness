@@ -27,9 +27,9 @@ export function acceptsMediaType(accept, type) {
 }
 
 /** Build the signed ContentItemSelection form. Without a shape it returns one item, which satisfies either value of accept_multiple. */
-export function selectionResponse({ request, consumer, title, content, launchURL, shape }) {
+export function selectionResponse({ request, consumer, title, content, launchURL, shape, ignoreAcceptTypes }) {
   // A raw or empty response is sent whatever the platform accepts.
-  insist((shape && !shape.items) || acceptsMediaType(request.accept_media_types, LTI_LINK_TYPE), `Platform does not accept ${LTI_LINK_TYPE}`);
+  for (const type of ignoreAcceptTypes ? [] : shape?.mediaTypes ?? [LTI_LINK_TYPE]) insist(acceptsMediaType(request.accept_media_types, type), `Platform does not accept ${type}`);
   const url = request.content_item_return_url;
   insist(consumer.origins.includes(webURL(url).origin), 'Content item return origin is not registered');
   const contentItems = shape ? shape.contentItems : {

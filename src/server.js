@@ -12,7 +12,8 @@ import { redactResponse, redactor } from './redact.js';
 import { clean, entry, pick, responseFields, LOGIN_PARAMETERS, CALLBACK_PARAMETERS, SIGNED_PARAMETERS } from './trace.js';
 import { labelName, scenarioOf, listRuns, exportRun, compareRuns, formatDifference, mapStrings, scrub } from './runs.js';
 import { SELECTION_REQUEST, checkSelectionRequest, selectionResponse } from './content-item.js';
-import { deepLinkingClaims, selectionShape, deepLinkingForm, deepLinkingControls } from './deep-linking.js';
+import { OVERRIDE_SCRIPT, ignoresAcceptTypes, deepLinkingClaims, selectionShape, deepLinkingForm, deepLinkingControls } from './deep-linking.js';
+import { SAMPLE_PNG, launchContext, acceptedTypes } from './launch-context.js';
 import { LINEITEM_TYPE, UPDATE_FIELDS, scopeOverride, filteredURL, newLineitemIds, lineitemChanges, omissionObservation } from './ags.js';
 import { scorePayload, ACTIVITY_PROGRESS, GRADING_PROGRESS } from './score.js';
 import { LTI, DL, AGS, NRPS, SCOPE, insist, equal, webURL, jwtSign, jwtParts, jwtVerify, oauthSignature, oauthHeader, publicJwk, formPost, escapeHTML as e } from './protocol.js';
@@ -245,10 +246,18 @@ export function createHarness(options = {}) {
   const traceList = (trace = []) => trace.length ? `<ol>${trace.map(traceLine).join('')}</ol>${pretty(trace)}` : '<p>No requests recorded.</p>';
   const traceSection = trace => `<details${trace?.some(step => step.error) ? ' open' : ''}><summary>Login, keyset and token requests</summary>${traceList(trace)}</details>`;
   const refusalSections = () => `<section><h2>Refused launches</h2>${[...d.refusals].reverse().map(r => `<details><summary>${e(r.at)} · ${e(r.stage)}${r.version ? ` · ${e(r.version)}` : ''} · ${e(r.reason.length > 120 ? `${r.reason.slice(0, 120)}…` : r.reason)}</summary>${pretty({ ...r, trace: undefined })}${traceList(r.trace)}</details>`).join('') || '<p>No refused launches</p>'}</section><section><h2>Keyset requests received</h2>${d.keysetRequests.length ? `<details><summary>${d.keysetRequests.length} request(s) for this tool's public keyset</summary>${pretty([...d.keysetRequests].reverse())}</details>` : '<p>No requests yet</p>'}</section>`;
+  function serviceForms(l, actionForm) {
+    const itemURL = `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>`;
+    return `<section><h2>Platform services</h2>${actionForm('lineitems', filterFields + scopeField, 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade') + '<label>Resource id (blank leaves it out)<input name="resourceId" value="harness-quiz"></label><label>Tag (blank leaves it out)<input name="tag" value="harness"></label>' + scopeField, 'Create line item')}${actionForm('lineitem', itemURL + scopeField, 'Read one line item')}${actionForm('update-lineitem', itemURL + updateFields + scopeField, 'Update line item')}${actionForm('delete-lineitem', itemURL + scopeField, 'Delete line item')}${actionForm('members', membersFields, 'Read roster')}${actionForm('results', itemURL + scopeField, 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + itemURL + optional('userId', 'User id (blank uses the launched user)') + scopeField + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`;
+  }
   function sessionPage(res, l, result = '') {
     const actionForm = (action, fields, label) => `<form method="post" action="/session/${e(l.id)}/actions"><input type="hidden" name="action" value="${e(action)}">${fields}<button>${e(label)}</button></form>`;
     let controls = '';
-    if (['LtiDeepLinkingRequest', SELECTION_REQUEST].includes(l.messageType)) controls += `<section><h2>Select test content</h2>${actionForm('deep-link', '<label>Content<select name="content"><option value="echo">Claims explorer</option><option value="quiz">One-question quiz</option></select></label><label>Title<input name="title" value="Harness activity" required></label>', 'Select content and prepare return')}${deepLinkingControls(actionForm)}</section>`;
+    if (['LtiDeepLinkingRequest', SELECTION_REQUEST].includes(l.messageType)) {
+      controls += `<section><h2>Select test content</h2>${deepLinkingControls(actionForm, acceptedTypes(l))}</section>`;
+      // A selection launched from a course has no activity, but may still advertise services.
+      if (l.version === '1.3' && (l.claims[AGS + 'endpoint'] || l.claims[NRPS + 'namesroleservice'])) controls += serviceForms(l, actionForm);
+    }
     else if (l.messageType === 'LtiSubmissionReviewRequest') {
       const user = l.claims[LTI + 'for_user'].user_id;
       const resource = l.claims[LTI + 'resource_link']?.id;
@@ -258,12 +267,12 @@ export function createHarness(options = {}) {
       const content = l.claims[LTI + 'custom']?.harness_content || l.claims.custom_harness_content || 'quiz';
       if (content === 'echo') controls += '<section><h2>Claims explorer</h2><p>This resource displays verified platform claims below.</p></section>';
       else controls += `<section><h2>Interactive test content</h2><p>What is 2 + 2?</p>${actionForm('answer', '<label>Your answer<input type="number" name="answer" required></label>', 'Check answer')}<p>Checking the answer records a local result. Send a score separately below.</p></section>`;
-      if (l.version === '1.3') { const itemURL = `<label>Line item URL (optional override)<input name="lineitemUrl" value="${e(l.lineitemUrl || l.claims[AGS + 'endpoint']?.lineitem || '')}"></label>`; controls += `<section><h2>Platform services</h2>${actionForm('lineitems', filterFields + scopeField, 'Read line items')}${actionForm('create-lineitem', field('label', 'New line item label', 'Harness grade') + '<label>Resource id (blank leaves it out)<input name="resourceId" value="harness-quiz"></label><label>Tag (blank leaves it out)<input name="tag" value="harness"></label>' + scopeField, 'Create line item')}${actionForm('lineitem', itemURL + scopeField, 'Read one line item')}${actionForm('update-lineitem', itemURL + updateFields + scopeField, 'Update line item')}${actionForm('delete-lineitem', itemURL + scopeField, 'Delete line item')}${actionForm('members', membersFields, 'Read roster')}${actionForm('results', itemURL + scopeField, 'Read results')}${actionForm('score', field('scoreGiven', 'Score value (ignored for null/omit)', '80', 'number') + field('scoreMaximum', 'Score maximum', '100', 'number') + select('scoreMode', 'Score mode (null/omit clear the grade)', ['value', 'null', 'omit'], 'value') + select('activityProgress', 'Activity progress', ACTIVITY_PROGRESS, 'Completed') + select('gradingProgress', 'Grading progress', GRADING_PROGRESS, 'FullyGraded') + itemURL + optional('userId', 'User id (blank uses the launched user)') + scopeField + '<label>Timestamp (optional ISO 8601, for stale-update tests)<input name="timestamp" placeholder="2026-10-28T00:00:00.000Z"></label>', 'Send score')}<p>Services require the relevant platform permissions. The exact advertised URL is used; redirects fail the request.</p></section>`; }
+      if (l.version === '1.3') controls += serviceForms(l, actionForm);
       if (['1.3', '2.0'].includes(l.version)) controls += `<section><h2>Tool Settings</h2>${actionForm('settings-get', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Read settings')}${actionForm('settings-put', select('level', 'Level', ['system', 'context', 'link'], 'system') + select('format', 'Format', ['simple', 'full'], 'simple') + '<label>Settings (key=value per line, or a JSON object)<textarea name="settings"></textarea></label><label>Settings URL (optional override)<input name="settingsUrl"></label>', 'Write settings')}<p>${l.version === '2.0' ? 'Signed with the tool proxy shared secret. The proxy must have requested the settings services.' : 'Uses a bearer token with the toolsetting scope.'} The URL comes from the launch (system_setting_url, context_setting_url, link_setting_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Memberships</h2>${actionForm('members', membersFields, 'Read roster')}<p>Signed with the consumer secret. The URL comes from the launch (custom_context_memberships_url, custom_link_memberships_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section><section><h2>Service message</h2><p>Sends a signed POX message of any type, for example to reach a platform message-handler plugin, and reports whether the response is clean.</p>${actionForm('pox-message', field('messageType', 'Message type (XML element name)', 'fixture_message'), 'Send service message')}</section>`;
     }
-    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.launch ? `<p>Launch URL: <code>${e(l.launch.url)}</code></p>` : ''}${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<section><h2>Run and scenario</h2><p>Scenario used for comparison: <strong>${e(scenarioOf(l) || 'none')}</strong></p><form method="post" action="/session/${e(l.id)}/label"><label>Run<input name="run" value="${e(l.run || '')}"></label><label>Scenario (blank uses the custom parameter harness_scenario)<input name="scenario" value="${e(l.scenario || '')}"></label><button>Save labels</button></form></section><details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details>${traceSection(l.trace)}<p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
+    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${launchContext(l)}${l.launch ? `<p>Launch URL: <code>${e(l.launch.url)}</code></p>` : ''}${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<section><h2>Run and scenario</h2><p>Scenario used for comparison: <strong>${e(scenarioOf(l) || 'none')}</strong></p><form method="post" action="/session/${e(l.id)}/label"><label>Run<input name="run" value="${e(l.run || '')}"></label><label>Scenario (blank uses the custom parameter harness_scenario)<input name="scenario" value="${e(l.scenario || '')}"></label><button>Save labels</button></form></section><details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details>${traceSection(l.trace)}<p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
   }
   function tokenRequest(l, p, scopes) {
     const assertion = jwtSign({ iss: p.clientId, sub: p.clientId, aud: p.tokenUrl, iat: now(), exp: now() + 60, jti: randomUUID() }, d.privateKey, d.kid);
@@ -382,7 +391,7 @@ export function createHarness(options = {}) {
         const title = String(input.title || 'Harness activity').slice(0, 200);
         const consumer = d.consumers.find(c => c.id === l.consumerId);
         insist(consumer, 'Consumer was removed');
-        const result = selectionResponse({ request: l.claims, consumer, title, content: input.content || 'echo', launchURL, shape });
+        const result = selectionResponse({ request: l.claims, consumer, title, content: input.content || 'echo', launchURL, shape, ignoreAcceptTypes: ignoresAcceptTypes(input) });
         // The signed fields go to the browser or API caller only; history keeps what was selected.
         record(l, { action, result: { url: result.url, contentItems: result.contentItems, ...shape?.fields } }); return result;
       }
@@ -508,6 +517,19 @@ export function createHarness(options = {}) {
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action http: https:; frame-ancestors http: https:; base-uri 'none'");
     try {
       const url = new URL(req.url, base); const path = url.pathname;
+      // Sample content for the image and file items of Deep Linking.
+      if (req.method === 'GET' && path === '/content/sample.png') {
+        res.writeHead(200, { 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(SAMPLE_PNG);
+      }
+      if (req.method === 'GET' && path === '/content/sample.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+        return res.end('LTI test harness sample file.\n');
+      }
+      if (req.method === 'GET' && path === '/deep-linking.js') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript' });
+        return res.end(OVERRIDE_SCRIPT);
+      }
       if (req.method === 'GET' && path === '/registration-close.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript' });
         return res.end("document.getElementById('registration-close')?.addEventListener('click', () => { (window.opener || window.parent).postMessage({subject:'org.imsglobal.lti.close'}, '*'); });");

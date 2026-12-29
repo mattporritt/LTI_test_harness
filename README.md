@@ -278,6 +278,9 @@ The exact requested URL and payload appear in the action result/history.
 5. As student, open the saved activity, answer the quiz and send a grade. Verify
    the new activity's grade in the student's Moodle user report.
 
+You can also return a link, an HTML fragment, an image or a file. The selector
+lists the types the platform accepts. See [content types](docs/api.md#content-types).
+
 Select **Claims explorer** instead when you want a resource that only displays
 launch claims. Deep Linking advertises a grade line item and submission-review URL.
 
@@ -475,7 +478,7 @@ service not offered, bad signature) are recorded in the
 | LTI 1.1 | HMAC-SHA1 launches, signed Basic Outcomes grade return and content selection (Content-Item 1.0) |
 | Dynamic registration | New LTI 1.3 clients, discovered endpoints, automatic deployment storage, scoped one-use links, chosen messages and placements, requested and granted view |
 | LTI 1.3 | OIDC, RS256 verification, issuer/client/deployment/target checks, one-use state/nonce |
-| Deep Linking 2.0 | Signed responses with no, one or several resource links, messages and errors, preserved data and grade line items |
+| Deep Linking 2.0 | Signed responses with no, one or several items (resource link, link, HTML, image, file), an override for types the platform does not accept, messages and errors, preserved data and grade line items |
 | AGS 2.0 / NRPS 2.0 | Create, read, update, delete and filter line items, send scores for any user, read results, read memberships; pagination via API |
 | Memberships | Context and link rosters, NRPS 2.0 or LIS v2 format, role filter, page size and `rlid`; LTI 1.3 (bearer token) and LTI 1.1 (OAuth signed) |
 | Submission Review | Matching local learner answers, preserved for_user, read-only view |
