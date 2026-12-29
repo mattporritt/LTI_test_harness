@@ -24,7 +24,7 @@ function link(value, name) {
   return value;
 }
 /** Custom parameters: an object of strings, or key=value lines. */
-function customValues(value, name) {
+export function customValues(value, name) {
   let map = value;
   if (typeof value === 'string') map = Object.fromEntries(value.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
     const i = line.indexOf('=');

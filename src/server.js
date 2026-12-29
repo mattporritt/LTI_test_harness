@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { Store } from './store.js';
-import { dynamicRegistration } from './registration.js';
+import { dynamicRegistration, registrationForm, registrationControls, registrationReport, platformSummary } from './registration.js';
 import { platformMode } from './platform.js';
 import { updateLaunchPaths, launchURLs, contentSelectionURL, isLaunchPath, redirectFor, launchedAt } from './launch-paths.js';
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
@@ -231,11 +231,11 @@ export function createHarness(options = {}) {
   function adminPage(res) {
     page(res, 'Tool administration', `<p>Register a platform, then copy these tool endpoints into its external-tool configuration. Use this service only with test accounts.</p><section><h2>Tool endpoints</h2>${pretty(registration())}</section>
     ${launchPathsSection()}
-    <section><h2>Dynamic registration</h2><p>Create a one-use link, paste it into Moodle’s Add LTI Advantage field, then confirm registration. Links expire after 10 minutes.</p><form method="post" action="/admin/registration-links">${field('origins','Trusted platform origins (comma separated)','','text')}${field('name','Tool name','LTI test harness')}<button>Create registration link</button></form></section>
+    <section><h2>Dynamic registration</h2><p>Create a one-use link, paste it into Moodle’s Add LTI Advantage field, then confirm registration. Links expire after 10 minutes.</p><form method="post" action="/admin/registration-links">${field('origins','Trusted platform origins (comma separated)','','text')}${field('name','Tool name','LTI test harness')}${registrationControls()}<button>Create registration link</button></form></section>
     <section><h2>Register an LTI 1.3 platform</h2><form method="post" action="/admin/platforms">${field('name','Display name')}${field('issuer','Issuer (exact platform value)', '', 'url')}${field('clientId','Client ID')}${field('deploymentIds','Deployment IDs (comma separated)')}${field('authUrl','Authentication URL', '', 'url')}${field('tokenUrl','Access token URL', '', 'url')}${field('jwksUrl','Public keyset URL', '', 'url')}<label>Additional trusted service origins (comma separated)<input name="serviceOrigins" placeholder="https://services.example.org"></label><button>Register platform</button></form></section>
     <section><h2>Register an LTI 1.1 consumer</h2><form method="post" action="/admin/consumers">${field('name','Consumer display name')}${field('key','Consumer key')}${field('secret','Shared secret', '', 'password')}<label>Trusted outcome service origins (comma separated)<input name="serviceOrigins" placeholder="https://lms.example.org"></label><button>Register consumer</button></form></section>
     <section><h2>LTI 2.0 tool proxy registration</h2><p class="muted">Registration only. Create a registration, then paste its URL as the registration URL in Moodle's External tool registrations and click Register.</p><form method="post" action="/admin/lti2/registrations">${field('name','Tool name','LTI test harness')}${field('origins','Trusted Moodle origins (comma separated)','','text')}<label>Tool services (one per line; default ${e(DEFAULT_TOOL_SERVICES.join(', '))})<textarea name="toolServices"></textarea></label><button>Create registration</button></form>${pretty(d.lti2.map(redactRegistration).map(({ profile, toolProxy, ...r }) => r))}</section>
-    <section><h2>Registrations</h2>${pretty(d.platforms)}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}${d.platforms.map(editPlatformForm).join('')}${d.consumers.map(editConsumerForm).join('')}</section>
+    <section><h2>Registrations</h2>${pretty(d.platforms.map(platformSummary))}${d.platforms.filter(p => p.dynamicRegistration).map(registrationReport).join('')}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}${d.platforms.map(editPlatformForm).join('')}${d.consumers.map(editConsumerForm).join('')}</section>
     ${platformSide.adminSection()}
     ${runsSection()}
     <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}${l.launch?.name ? ` · ${e(l.launch.name)}` : ''}${l.launch?.query ? ` · ?${e(l.launch.query)}` : ''}${l.run ? ` · ${e(l.run)} / ${e(scenarioOf(l) || 'no scenario')}` : ''}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>
@@ -522,7 +522,7 @@ export function createHarness(options = {}) {
         if (req.method === 'POST') {
           checkOrigin(req);
           const result = await dynamic.complete(id);
-          return page(res, 'Dynamic registration complete', `<section role="status"><p>Client ${e(result.platform.clientId)} ${result.updated ? 'updated' : 'saved'}. ${result.platform.deploymentIds.length ? 'Deployment saved.' : 'Deployment ID not supplied: add it through harness administration before launching.'} Review and activate the tool in Moodle.</p><button id="registration-close">Return to platform</button><script src="/registration-close.js"></script></section>${pretty(result.platform)}`);
+          return page(res, 'Dynamic registration complete', `<section role="status"><p>Client ${e(result.platform.clientId)} ${result.updated ? 'updated' : 'saved'}. ${result.platform.deploymentIds.length ? 'Deployment saved.' : 'Deployment ID not supplied: add it through harness administration before launching.'} Review and activate the tool in Moodle.</p><button id="registration-close">Return to platform</button><script src="/registration-close.js"></script></section>${registrationReport(result.platform)}${pretty(platformSummary(result.platform))}`);
         }
       }
       const lti2Path = path.match(/^\/lti2\/register\/([^/]+)$/);
@@ -566,7 +566,8 @@ export function createHarness(options = {}) {
           return json(res, 200, setLabel(l, await body(req)));
         }
         if (req.method === 'POST' && ['/api/registration-links', '/admin/registration-links'].includes(path)) {
-          const input = await body(req);
+          let input = await body(req);
+          if (path.startsWith('/admin')) input = registrationForm(input);
           if (typeof input.origins === 'string') input.origins = input.origins.split(',').map(s => s.trim()).filter(Boolean);
           const link = dynamic.issue(input);
           if (path.startsWith('/api')) return json(res, 201, link);
