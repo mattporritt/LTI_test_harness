@@ -138,6 +138,9 @@ or follow the manual field mapping below.
 6. Skip section 3: Moodle is already registered in the harness. Continue at
    [creating an activity](#4-create-and-launch-a-test-activity).
 
+You can also [choose messages and placements](docs/dynamic-registration.md#choose-messages-and-placements)
+before creating the link. The default is deep linking in `ContentArea` and submission review.
+
 The [dynamic registration guide](docs/dynamic-registration.md) and
 [real Moodle validation](docs/dynamic-registration-validation.md) cover API automation,
 missing deployment IDs, trusted origins, failures and limitations. If a platform
@@ -470,7 +473,7 @@ service not offered, bad signature) are recorded in the
 | Feature | Coverage |
 | --- | --- |
 | LTI 1.1 | HMAC-SHA1 launches, signed Basic Outcomes grade return and content selection (Content-Item 1.0) |
-| Dynamic registration | New LTI 1.3 clients, discovered endpoints, automatic deployment storage, scoped one-use links |
+| Dynamic registration | New LTI 1.3 clients, discovered endpoints, automatic deployment storage, scoped one-use links, chosen messages and placements, requested and granted view |
 | LTI 1.3 | OIDC, RS256 verification, issuer/client/deployment/target checks, one-use state/nonce |
 | Deep Linking 2.0 | Signed responses with no, one or several resource links, messages and errors, preserved data and grade line items |
 | AGS 2.0 / NRPS 2.0 | Create, read, update, delete and filter line items, send scores for any user, read results, read memberships; pagination via API |

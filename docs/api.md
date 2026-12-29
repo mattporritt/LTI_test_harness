@@ -45,6 +45,51 @@ Use that URL in the platform registration UI; see the [complete protocol and
 automation guide](dynamic-registration.md). `/registration` is still manual-endpoint
 JSON, not the dynamic initiation URL.
 
+### Choose messages and placements
+
+Add `messages` to ask for something other than the default:
+
+```json
+{"origins":["https://lms.example.test"],"messages":[
+  {"type":"LtiDeepLinkingRequest","placements":["ContentArea","RichTextEditor"],"label":"Pick",
+   "url":"https://tool.example/lti/launch/select","icon":"https://tool.example/icon.png",
+   "custom":{"area":"editor"}},
+  {"type":"LtiResourceLinkRequest","placements":["https://vendor.example/placement/menu"]}
+]}
+```
+
+Without `messages`, the harness sends deep linking in `ContentArea` and submission
+review. `[]` sends no messages. Up to 10 messages.
+
+| Field | Sent as | Notes |
+| --- | --- | --- |
+| `type` | `type` | Required. Any name without spaces, including platform types |
+| `placements` | `placements` | List or comma separated string. Up to 20 names, any text. Left out if not given |
+| `url` | `target_link_uri` | A harness [launch URL](#launch-urls), with any query. Left out if not given |
+| `label` | `label` | Up to 255 characters |
+| `icon` | `icon_uri` | HTTP(S) URL. The harness does not serve icons |
+| `custom` | `custom_parameters` | Object of strings, or `key=value` lines |
+
+A deep linking message also sends `supported_types: ["ltiResourceLink"]`. Unknown
+fields and bad values are 400. The harness only accepts launches of resource link,
+deep linking and submission review messages.
+
+After registration, the platform in `GET /api/platforms` has these in
+`dynamicRegistration`:
+
+| Field | Meaning |
+| --- | --- |
+| `request` | The metadata sent |
+| `response` | The whole response. Tokens and client secrets are `[redacted]` |
+| `comparison.messages` | Per requested message: `type`, `requestedUrl`, `requestedPlacements`, `returned`, `returnedUrl`, `grantedPlacements` |
+| `comparison.unrequested` | Messages in the response that were not requested |
+| `comparison.requestedScopes`, `comparison.grantedScopes` | Scope lists |
+
+`null` means not sent or not stated. `grantedPlacements: null` does not mean the
+placement was granted or refused. Look in the platform to find out. Messages are
+matched by type, then URL. Platforms registered earlier have no `request`,
+`response` or `comparison`.
+
 `POST /api/platforms/{id}/deployments` accepts `{ "deploymentIds": ["actual-id"] }`
 and returns the saved platform (200). It requires management authentication and
 replaces its deployment list. Use it when a dynamic response omitted deployment_id.
