@@ -14,10 +14,12 @@ JWKS endpoint are unauthenticated.
 | GET | `/api/consumers` | LTI 1.1 consumers, shared secrets omitted |
 | POST | `/api/consumers` | Register consumer (201), secret redacted in response |
 | POST | `/api/consumers/{id}` | [Edit a consumer](#edit-a-registration), secret redacted; 404 if unknown |
-| GET | `/api/launches` | Launches, claims, saved line item URL, action histories |
+| GET | `/api/launches` | Launches, claims, saved line item URL, action histories, [request trace](#request-trace) |
 | GET | `/api/launches/{id}` | One captured launch |
 | POST | `/api/launches/{id}/actions` | Execute an action |
-| DELETE | `/api/launches` | Clear launches, preserving keys and registrations |
+| DELETE | `/api/launches` | Clear launches, refused launches and keyset requests, preserving keys and registrations |
+| GET | `/api/refused-launches` | [Refused logins and launches](#refused-launches) with their reasons |
+| GET | `/api/keyset-requests` | [Downloads of the harness keyset](#request-trace) by platforms |
 
 ## Platform mode
 
@@ -513,6 +515,56 @@ The result is `{equal, scenarios, ignored, differences}`. A difference has `kind
 redirect, network error) is kept in the history as
 `{"action":...,"error":{"status":...,"message":...}}`. Input that the harness refuses
 is not recorded.
+
+## Request trace
+
+Each launch has a `trace` list of the requests around it, in order. The launch
+inspector shows it under **Login, keyset and token requests**.
+
+| `type` | `direction` | What is recorded |
+| --- | --- | --- |
+| `login-request` | `received` | `method`, `url` and the login `parameters` |
+| `authentication-request` | `sent` | The platform's authentication `url` and the `parameters` sent to it |
+| `keyset-download` | `sent` | The platform keyset `url`, `status` and `headers` |
+| `token-request` | `sent` | `url`, `scope`, `clientId`, `audience`, `keyId`, `status`, `headers` and `grantedScope` |
+
+Every entry has `at`. A failed request has `error`, and `body` when the platform
+answered. A successful response body is never kept. LTI 1.1 and 2.0 launches have
+no login, keyset or token steps, so they have no `trace`. Neither do launches saved
+before this.
+
+`GET /api/keyset-requests` lists the downloads of the harness keyset at
+`/.well-known/jwks.json`: `url`, `status`, `headers` and `userAgent`. If the
+platform refuses a token request, check that it asked for this keyset. A platform
+may cache it, so no new request is not proof of a fault.
+
+The trace never holds access tokens, client assertions, ID tokens, secrets or
+cookie values, even with `REDACT_CREDENTIALS=false`. A `set-cookie` header is shown
+as `[redacted]`, so you can see that a cookie was set. Run exports leave the trace
+out.
+
+The latest 50 token requests of a launch and 50 keyset downloads are kept. Values
+from the browser are cut at 1000 characters and response text at 4000.
+
+## Refused launches
+
+A login or launch that the harness refuses is kept in
+`GET /api/refused-launches` and in the **Refused launches** list in the
+administration page. It is not in `/api/launches`.
+
+| Field | Meaning |
+| --- | --- |
+| `stage` | `login` or `launch` |
+| `status`, `reason` | The HTTP status and message the harness answered with |
+| `version`, `messageType`, `launchPath` | When known |
+| `platformId`, `consumerId`, `registrationId` | The registration, when it was found |
+| `trace` | The requests up to the refusal |
+
+A refused launch has a `launch-request` entry. It holds `state` and any platform
+`error` for LTI 1.3, with the ID token's `alg` and `kid`. For LTI 1.1 and 2.0 it
+holds the message type, version, resource link ID and OAuth fields without the
+signature. Claims that were not accepted are not kept. The latest 100 are kept.
+Anyone who can reach the harness can add entries, so old ones may be pushed out.
 
 ## Redacted responses
 
