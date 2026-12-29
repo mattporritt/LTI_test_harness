@@ -65,6 +65,11 @@ Moodle (checked on the MDL-90283 and MDL-91041 branches):
 - It ignores placements, labels, icons and message custom parameters.
 - With several deep linking messages it keeps the last one.
 - Its response never lists placements, so the harness shows **not stated**.
+- MDL-91041 creates an activity placement for each registered tool, whatever
+  placements were requested. It is not in the activity chooser by default.
+- MDL-90283 answers a new registration with HTTP 500 if the site shows developer
+  debugging on screen (`Undefined property: stdClass::$id`). Turn
+  `$CFG->debugdisplay` off to register.
 
 ## Update an existing tool
 
