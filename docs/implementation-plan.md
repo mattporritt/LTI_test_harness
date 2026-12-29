@@ -3,8 +3,9 @@
 Standalone dependency-free Node.js service, Docker image, Compose configuration and CI.
 Scope follows PRD v39 and workplan retrieved 28 October 2026: signed LTI 1.1 launches,
 OIDC LTI 1.3 resource and submission-review launches, Deep Linking 2.0, AGS and NRPS.
-Asset Processor is deferred by the workplan; LTI 2.0 registration, legacy Deep Linking
-and Tool Settings are explicitly not implemented in this first harness. No certification claim.
+Asset Processor is deferred by the workplan. LTI 2.0 registration, legacy Deep Linking
+and Tool Settings were not in this first version. They have been added since; see
+[requirements](requirements.md). No certification claim.
 Use published 1EdTech protocols, never Moodle-specific endpoint assumptions.
 
 Acceptance: interactive content and inspectable claims; manual registration through UI/API;

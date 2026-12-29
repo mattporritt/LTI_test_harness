@@ -495,8 +495,11 @@ The separate [development-baseline results](docs/moodle-validation.md) retain it
 core_ltix failures. MDL-89973 remains reproducible on main. Fresh-install results do
 not prove stored-URL migration, backup/restore, course copy or mobile interoperability.
 Platform mode was exercised against Moodle's tool side; see its
-[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified. LTI 2.0 re-registration and other 2.0 services (registration, launches and Tool Settings are supported, see [API](docs/api.md#lti-20-tool-proxy-registration)), multiple-item selection,
-`ContentItemUpdateRequest` and Asset Processor are not implemented.
+[validation record](docs/platform-mode.md#validation-record). The tool is not 1EdTech certified.
+
+LTI 2.0 registration, launches and Tool Settings are supported (see
+[API](docs/api.md#lti-20-tool-proxy-registration)). LTI 2.0 re-registration, LTI 2.0 services
+other than Tool Settings, `ContentItemUpdateRequest` and Asset Processor are not implemented.
 
 ## Configuration, persistence and development
 
