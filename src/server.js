@@ -9,6 +9,7 @@ import { updateLaunchPaths, launchURLs, contentSelectionURL, isLaunchPath, redir
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
 import { membersRequest } from './members.js';
 import { redactResponse, redactor } from './redact.js';
+import { clean, entry, pick, responseFields, LOGIN_PARAMETERS, CALLBACK_PARAMETERS, SIGNED_PARAMETERS } from './trace.js';
 import { labelName, scenarioOf, listRuns, exportRun, compareRuns, formatDifference, mapStrings, scrub } from './runs.js';
 import { SELECTION_REQUEST, checkSelectionRequest, selectionResponse } from './content-item.js';
 import { deepLinkingClaims, selectionShape, deepLinkingForm, deepLinkingControls } from './deep-linking.js';
@@ -65,14 +66,15 @@ export function createHarness(options = {}) {
     insist(origins.includes(u.origin), 'Outbound URL origin is not registered');
     sent.getStore()?.push(redactor(init));
     let result; let text;
+    const received = () => ({ status: result.status, headers: Object.fromEntries(result.headers), body: text ?? '' });
     try {
       result = await outbound(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(10000) });
       const chunks = []; let size = 0;
       if (result.body) for await (const chunk of result.body) { size += chunk.length; insist(size <= 2 * 1024 * 1024, 'Upstream response too large', 502); chunks.push(chunk); }
       text = Buffer.concat(chunks).toString();
       insist(result.status < 300 || result.status >= 400, `Upstream redirect refused (${result.status}); stored URLs must remain usable`, 502);
-    } catch (err) { throw Object.assign(err, { upstream: true }); }
-    const response = { status: result.status, headers: Object.fromEntries(result.headers), body: text };
+    } catch (err) { throw Object.assign(err, { upstream: true }, result ? { response: received() } : {}); }
+    const response = received();
     return redact ? redactResponse(response, init) : response;
   }
   // Records an action. With redaction off, a redacted copy is kept beside it for run exports.
@@ -82,9 +84,35 @@ export function createHarness(options = {}) {
     l.actions.push({ ...entry, at: new Date().toISOString() }); store.save();
   }
   async function requestJSON(url, init, origins) {
-    const r = await request(url, init, origins);
+    return jsonBody(await request(url, init, origins));
+  }
+  function jsonBody(r) {
     insist(r.status >= 200 && r.status < 300, `Upstream HTTP ${r.status}: ${r.body.slice(0, 500)}`, 502);
     try { return JSON.parse(r.body); } catch { insist(false, 'Upstream returned invalid JSON', 502); }
+  }
+  // Values the harness holds that must never appear in a trace.
+  const held = () => [token, ...d.consumers.map(c => c.secret), ...d.lti2.map(r => r.sharedSecret)];
+  const failureText = err => { const cause = err.cause?.code || (err.name === 'TimeoutError' ? 'timeout' : undefined); return `${err.message}${cause ? ` (${cause})` : ''}`; };
+  // A request to the platform, added to `trace` whether or not it works. `check` reads a response and
+  // returns fields to record; an `error` field marks the exchange as failed, which keeps the body.
+  async function traced(trace, type, url, init, origins, details = {}, check = () => ({})) {
+    const step = entry(type, { direction: 'sent', method: init.method || 'GET', url, ...details }, held());
+    trace.push(step);
+    try {
+      const r = await request(url, init, origins);
+      const found = r.status >= 200 && r.status < 300 ? check(r) : { error: `Upstream HTTP ${r.status}` };
+      Object.assign(step, clean(found, held()), responseFields(r, init, Boolean(found.error), held()));
+      return r;
+    } catch (err) {
+      Object.assign(step, err.response ? responseFields(err.response, init, true, held()) : {}, clean({ error: failureText(err) }, held()));
+      throw err;
+    }
+  }
+  // A refused login or launch, kept apart from launches so that nothing treats it as one.
+  function refuse(stage, err, context, trace) {
+    const status = err.status || (err.code === 'ERR_INVALID_URL' || err instanceof SyntaxError ? 400 : 500);
+    d.refusals.push({ id: randomUUID(), at: new Date().toISOString(), stage, status, ...clean({ reason: failureText(err), ...context }, held()), trace });
+    store.save();
   }
   // LTI 1.1 POX envelope; `inner` is the already-escaped XML inside imsx_POXBody.
   const poxEnvelope = inner => `<?xml version="1.0" encoding="UTF-8"?><imsx_POXEnvelopeRequest xmlns="http://www.imsglobal.org/services/ltiv1p1/xsd/imsoms_v1p0"><imsx_POXHeader><imsx_POXRequestHeaderInfo><imsx_version>V1.0</imsx_version><imsx_messageIdentifier>${randomUUID()}</imsx_messageIdentifier></imsx_POXRequestHeaderInfo></imsx_POXHeader><imsx_POXBody>${inner}</imsx_POXBody></imsx_POXEnvelopeRequest>`;
@@ -210,8 +238,13 @@ export function createHarness(options = {}) {
     <section><h2>Registrations</h2>${pretty(d.platforms)}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}${d.platforms.map(editPlatformForm).join('')}${d.consumers.map(editConsumerForm).join('')}</section>
     ${platformSide.adminSection()}
     ${runsSection()}
-    <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}${l.launch?.name ? ` · ${e(l.launch.name)}` : ''}${l.launch?.query ? ` · ?${e(l.launch.query)}` : ''}${l.run ? ` · ${e(l.run)} / ${e(scenarioOf(l) || 'no scenario')}` : ''}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>`);
+    <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}${l.launch?.name ? ` · ${e(l.launch.name)}` : ''}${l.launch?.query ? ` · ?${e(l.launch.query)}` : ''}${l.run ? ` · ${e(l.run)} / ${e(scenarioOf(l) || 'no scenario')}` : ''}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>
+    ${refusalSections()}`);
   }
+  const traceLine = step => `<li><code>${e(step.type)}</code> ${e(step.direction)} ${e(step.url)}${step.status ? ` · HTTP ${e(step.status)}` : ''}${step.error ? ` · <strong>${e(step.error)}</strong>` : ''}</li>`;
+  const traceList = (trace = []) => trace.length ? `<ol>${trace.map(traceLine).join('')}</ol>${pretty(trace)}` : '<p>No requests recorded.</p>';
+  const traceSection = trace => `<details${trace?.some(step => step.error) ? ' open' : ''}><summary>Login, keyset and token requests</summary>${traceList(trace)}</details>`;
+  const refusalSections = () => `<section><h2>Refused launches</h2>${[...d.refusals].reverse().map(r => `<details><summary>${e(r.at)} · ${e(r.stage)}${r.version ? ` · ${e(r.version)}` : ''} · ${e(r.reason)}</summary>${pretty({ ...r, trace: undefined })}${traceList(r.trace)}</details>`).join('') || '<p>No refused launches</p>'}</section><section><h2>Keyset requests received</h2>${d.keysetRequests.length ? `<details><summary>${d.keysetRequests.length} request(s) for this tool's public keyset</summary>${pretty([...d.keysetRequests].reverse())}</details>` : '<p>No requests yet</p>'}</section>`;
   function sessionPage(res, l, result = '') {
     const actionForm = (action, fields, label) => `<form method="post" action="/session/${e(l.id)}/actions"><input type="hidden" name="action" value="${e(action)}">${fields}<button>${e(label)}</button></form>`;
     let controls = '';
@@ -230,12 +263,18 @@ export function createHarness(options = {}) {
       if (l.version === '1.1') controls += `<section><h2>Memberships</h2>${actionForm('members', membersFields, 'Read roster')}<p>Signed with the consumer secret. The URL comes from the launch (custom_context_memberships_url, custom_link_memberships_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section><section><h2>Service message</h2><p>Sends a signed POX message of any type, for example to reach a platform message-handler plugin, and reports whether the response is clean.</p>${actionForm('pox-message', field('messageType', 'Message type (XML element name)', 'fixture_message'), 'Send service message')}</section>`;
     }
-    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.launch ? `<p>Launch URL: <code>${e(l.launch.url)}</code></p>` : ''}${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<section><h2>Run and scenario</h2><p>Scenario used for comparison: <strong>${e(scenarioOf(l) || 'none')}</strong></p><form method="post" action="/session/${e(l.id)}/label"><label>Run<input name="run" value="${e(l.run || '')}"></label><label>Scenario (blank uses the custom parameter harness_scenario)<input name="scenario" value="${e(l.scenario || '')}"></label><button>Save labels</button></form></section><details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
+    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.launch ? `<p>Launch URL: <code>${e(l.launch.url)}</code></p>` : ''}${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<section><h2>Run and scenario</h2><p>Scenario used for comparison: <strong>${e(scenarioOf(l) || 'none')}</strong></p><form method="post" action="/session/${e(l.id)}/label"><label>Run<input name="run" value="${e(l.run || '')}"></label><label>Scenario (blank uses the custom parameter harness_scenario)<input name="scenario" value="${e(l.scenario || '')}"></label><button>Save labels</button></form></section><details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details>${traceSection(l.trace)}<p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
   }
-  function tokenRequest(p, scopes) {
+  function tokenRequest(l, p, scopes) {
     const assertion = jwtSign({ iss: p.clientId, sub: p.clientId, aud: p.tokenUrl, iat: now(), exp: now() + 60, jti: randomUUID() }, d.privateKey, d.kid);
     const form = new URLSearchParams({ grant_type: 'client_credentials', client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: assertion, scope: scopes.join(' ') });
-    return request(p.tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() }, p.origins);
+    const init = { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() };
+    const details = { scope: scopes.join(' '), clientId: p.clientId, audience: p.tokenUrl, keyId: d.kid };
+    const check = r => {
+      try { const { scope } = tokenResponse(r); return scope === undefined ? {} : { grantedScope: scope }; }
+      catch (err) { return { error: err.message.startsWith('Upstream') ? 'Upstream returned invalid JSON' : err.message }; }
+    };
+    return traced(l.trace ??= [], 'token-request', p.tokenUrl, init, p.origins, details, check).finally(() => store.save());
   }
   const fromPlatform = (condition, message, status) => { if (!condition) throw Object.assign(new Error(message), { status, upstream: true }); };
   function tokenResponse(response) {
@@ -244,21 +283,21 @@ export function createHarness(options = {}) {
     fromPlatform(typeof r.access_token === 'string' && r.token_type?.toLowerCase() === 'bearer', 'Invalid platform token response', 502);
     return r;
   }
-  async function accessToken(p, scopes) {
-    const r = tokenResponse(await tokenRequest(p, scopes));
+  async function accessToken(l, p, scopes) {
+    const r = tokenResponse(await tokenRequest(l, p, scopes));
     if (r.scope) fromPlatform(scopes.every(s => r.scope.split(' ').includes(s)), 'Platform did not grant requested scope', 403);
     return r.access_token;
   }
   const parsed = r => { let data; try { data = JSON.parse(r.body); } catch { data = r.body; } return { status: r.status, headers: r.headers, body: data }; };
   const ok = r => r.status >= 200 && r.status < 300;
   // One AGS service call. With an overridden scope, a token refusal is the platform's result, not a harness error.
-  async function agsCall(p, { method, url, type, payload, scopes, override }) {
+  async function agsCall(p, { launch, method, url, type, payload, scopes, override }) {
     let access; let tokenScope; let response;
     if (override) {
-      const token = await tokenRequest(p, override);
+      const token = await tokenRequest(launch, p, override);
       if (!ok(token)) response = { stage: 'token', ...parsed(token) };
       else ({ access_token: access, scope: tokenScope } = tokenResponse(token));
-    } else access = await accessToken(p, scopes);
+    } else access = await accessToken(launch, p, scopes);
     const sent = { method, url, scope: (override || scopes).join(' '), ...(tokenScope === undefined ? {} : { tokenScope }), body: payload };
     response ??= parsed(await request(url, { method, headers: { Authorization: `Bearer ${access}`, Accept: type, ...(payload ? { 'Content-Type': type } : {}) }, ...(payload ? { body: JSON.stringify(payload) } : {}) }, p.origins));
     return { request: sent, response, success: response.stage !== 'token' && ok(response) };
@@ -286,7 +325,7 @@ export function createHarness(options = {}) {
     } else {
       const p = d.platforms.find(p => p.id === l.platformId); insist(p, 'Platform was removed');
       origins = p.origins; insist(origins.includes(webURL(url).origin), 'Service origin is not registered');
-      authorization = `Bearer ${await accessToken(p, [SETTINGS_SCOPE])}`;
+      authorization = `Bearer ${await accessToken(l, p, [SETTINGS_SCOPE])}`;
     }
     const r = await request(url, { method, headers: { Authorization: authorization, ...(put ? { 'Content-Type': mediaType } : { Accept: mediaType }) }, ...(put ? { body } : {}) }, origins);
     let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
@@ -307,7 +346,7 @@ export function createHarness(options = {}) {
       url = pageUrl;
     }
     const scope = oauth ? undefined : SCOPE.members;
-    const authorization = oauth ? oauthHeader('GET', url, owner.secret, owner.key, '') : `Bearer ${await accessToken(owner, [scope])}`;
+    const authorization = oauth ? oauthHeader('GET', url, owner.secret, owner.key, '') : `Bearer ${await accessToken(l, owner, [scope])}`;
     const r = await request(url, { method: 'GET', headers: { Authorization: authorization, Accept: accept } }, owner.origins);
     let response; try { response = JSON.parse(r.body); } catch { response = r.body; }
     const result = { request: { method: 'GET', url, scope, accept, advertisedUrl }, response: { status: r.status, headers: r.headers, body: response }, success: r.status >= 200 && r.status < 300 };
@@ -438,7 +477,7 @@ export function createHarness(options = {}) {
       insist(p.origins.includes(webURL(input.pageUrl).origin), 'Page origin is not registered');
       url = input.pageUrl;
     }
-    const call = { method, url, type, payload, scopes: [scope], override };
+    const call = { launch: l, method, url, type, payload, scopes: [scope], override };
     let result;
     if (update) {
       insist(advertised(read), 'Required AGS scope not advertised', 403);
@@ -492,7 +531,11 @@ export function createHarness(options = {}) {
         res.writeHead(303, { Location: result.redirect }); return res.end();
       }
       if (req.method === 'GET' && path === '/health') return json(res, 200, { status: 'ok', version: '0.1.0' });
-      if (req.method === 'GET' && path === '/.well-known/jwks.json') return json(res, 200, { keys: [publicJwk(d.privateKey, d.kid)] });
+      if (req.method === 'GET' && path === '/.well-known/jwks.json') {
+        json(res, 200, { keys: [publicJwk(d.privateKey, d.kid)] });
+        d.keysetRequests.push(entry('keyset-request', { direction: 'received', method: 'GET', url: base + req.url, userAgent: req.headers['user-agent'] ?? null, status: 200, headers: res.getHeaders() }, held()));
+        return store.save();
+      }
       if (req.method === 'GET' && path === '/registration') return json(res, 200, registration());
       if (req.method === 'GET' && path === '/') return page(res, 'LTI test harness', '<p>A standalone tool for verifying LTI launches, content selection, rosters and grade passback.</p><section><h2>Get started</h2><p><a href="/admin">Configure platforms and inspect launches</a> (user: admin, password: HARNESS_TOKEN)</p><p><a href="/registration">Tool registration endpoints (JSON)</a></p></section><p>Supports LTI 1.1 and 1.3, and can act as an LTI 1.3 platform to launch a tool under test (platform mode). Intended for isolated development and testing with synthetic users.</p>');
       if (await platformSide.handle(req, res, url, path)) return;
@@ -560,6 +603,8 @@ export function createHarness(options = {}) {
         if (req.method === 'GET' && path === '/api/platforms') return json(res, 200, d.platforms);
         if (req.method === 'GET' && path === '/api/consumers') return json(res, 200, d.consumers.map(({ secret, ...c }) => c));
         if (req.method === 'GET' && path === '/api/launches') return json(res, 200, d.launches);
+        if (req.method === 'GET' && path === '/api/refused-launches') return json(res, 200, d.refusals);
+        if (req.method === 'GET' && path === '/api/keyset-requests') return json(res, 200, d.keysetRequests);
         if (req.method === 'POST' && ['/api/platforms', '/admin/platforms'].includes(path)) {
           const p = platformData(await body(req)); d.platforms.push(p); store.save();
           if (path.startsWith('/api')) return json(res, 201, p);
@@ -575,7 +620,7 @@ export function createHarness(options = {}) {
           if (path.startsWith('/api')) return json(res, 201, { ...consumer, secret: '[redacted]' });
           res.writeHead(303, { Location: '/admin' }); return res.end();
         }
-        if (path === '/api/launches' && req.method === 'DELETE') { d.launches = []; store.save(); return json(res, 200, { deleted: true }); }
+        if (path === '/api/launches' && req.method === 'DELETE') { d.launches = []; d.refusals = []; d.keysetRequests = []; store.save(); return json(res, 200, { deleted: true }); }
         const match = path.match(/^\/api\/launches\/([^/]+)(\/actions)?$/);
         if (match) {
           const l = d.launches.find(l => l.id === match[1]); insist(l, 'Launch not found', 404);
@@ -585,72 +630,91 @@ export function createHarness(options = {}) {
         insist(false, 'API route not found', 404);
       }
       if (path === '/lti/login' && ['GET', 'POST'].includes(req.method)) {
-        const input = req.method === 'POST' ? await body(req) : Object.fromEntries(url.searchParams);
-        const candidates = d.platforms.filter(p => p.issuer === input.iss && (!input.client_id || p.clientId === input.client_id));
-        insist(candidates.length === 1, 'Unknown or ambiguous issuer/client; register the platform first');
-        const p = candidates[0]; insist(typeof input.login_hint === 'string' && input.login_hint.length, 'Missing login_hint');
-        const target = input.target_link_uri || launchURL;
-        const redirect = redirectFor(target, base, d.launchPaths);
-        const state = randomUUID(); const nonce = randomUUID();
-        store.save(); // Expire abandoned logins before applying the pending-request cap.
-        insist(Object.keys(d.pending).length < 2000, 'Too many pending logins', 429);
-        d.pending[state] = { nonce, platformId: p.id, target, redirect, expires: Date.now() + 5 * 60 * 1000 }; store.save();
-        const auth = new URL(p.authUrl);
-        const params = { scope: 'openid', response_type: 'id_token', response_mode: 'form_post', prompt: 'none', client_id: p.clientId, redirect_uri: redirect, login_hint: input.login_hint, state, nonce };
-        if (input.lti_message_hint) params.lti_message_hint = input.lti_message_hint;
-        for (const [key, value] of Object.entries(params)) auth.searchParams.set(key, value);
-        res.writeHead(302, { Location: auth.href }); return res.end();
+        const trace = []; const context = {};
+        try {
+          const input = req.method === 'POST' ? await body(req) : Object.fromEntries(url.searchParams);
+          trace.push(entry('login-request', { direction: 'received', method: req.method, url: base + path, parameters: pick(input, LOGIN_PARAMETERS) }, held()));
+          const candidates = d.platforms.filter(p => p.issuer === input.iss && (!input.client_id || p.clientId === input.client_id));
+          insist(candidates.length === 1, 'Unknown or ambiguous issuer/client; register the platform first');
+          const p = candidates[0]; context.platformId = p.id; insist(typeof input.login_hint === 'string' && input.login_hint.length, 'Missing login_hint');
+          const target = input.target_link_uri || launchURL;
+          const redirect = redirectFor(target, base, d.launchPaths);
+          const state = randomUUID(); const nonce = randomUUID();
+          store.save(); // Expire abandoned logins before applying the pending-request cap.
+          insist(Object.keys(d.pending).length < 2000, 'Too many pending logins', 429);
+          const auth = new URL(p.authUrl);
+          const params = { scope: 'openid', response_type: 'id_token', response_mode: 'form_post', prompt: 'none', client_id: p.clientId, redirect_uri: redirect, login_hint: input.login_hint, state, nonce };
+          if (input.lti_message_hint) params.lti_message_hint = input.lti_message_hint;
+          for (const [key, value] of Object.entries(params)) auth.searchParams.set(key, value);
+          trace.push(entry('authentication-request', { direction: 'sent', method: 'GET', url: p.authUrl, parameters: params }, held()));
+          d.pending[state] = { nonce, platformId: p.id, target, redirect, trace, expires: Date.now() + 5 * 60 * 1000 }; store.save();
+          res.writeHead(302, { Location: auth.href }); return res.end();
+        } catch (err) { refuse('login', err, context, trace); throw err; }
       }
       if (isLaunchPath(path, d.launchPaths) && req.method === 'POST') {
-        const input = await body(req); let l;
-        if (input.id_token || input.state || input.error) {
-          const pending = d.pending[input.state];
-          insist(pending && pending.expires > Date.now(), 'Unknown, expired or replayed state');
-          // Consume before the first await: concurrent duplicate callbacks cannot both validate.
-          delete d.pending[input.state]; store.save();
-          insist(!input.error, `Platform refused authentication: ${String(input.error).slice(0, 200)}`);
-          insist(new URL(pending.redirect ?? launchURL).pathname === path, 'Launch posted to a different URL than the login used');
-          const p = d.platforms.find(p => p.id === pending.platformId); insist(p, 'Platform removed');
-          const jwks = await requestJSON(p.jwksUrl, {}, p.origins);
-          const claims = jwtVerify(input.id_token, jwks, { issuer: p.issuer, audience: p.clientId });
-          insist(claims.nonce === pending.nonce, 'Nonce mismatch');
-          insist(!d.replays[`${p.id}:${claims.nonce}`], 'Replayed nonce');
-          insist(p.deploymentIds.includes(claims[LTI + 'deployment_id']), 'Deployment mismatch');
-          insist(claims[LTI + 'version'] === '1.3.0', 'Invalid LTI version');
-          insist(claims[LTI + 'target_link_uri'] === pending.target, 'Target link mismatch');
-          insist(claims.sub === undefined || (typeof claims.sub === 'string' && claims.sub.length > 0), 'Invalid subject');
-          insist(Array.isArray(claims[LTI + 'roles']) && claims[LTI + 'roles'].every(role => typeof role === 'string'), 'Missing or invalid roles');
-          const messageType = claims[LTI + 'message_type'];
-          insist(['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'].includes(messageType), 'Unsupported message type');
-          const warnings = [];
-          if (messageType === 'LtiResourceLinkRequest') {
-            const resourceId = claims[LTI + 'resource_link']?.id;
-            if (allowNumericResourceLinkId && Number.isSafeInteger(resourceId)) warnings.push('Platform sent a numeric resource_link.id; LTI 1.3 requires a string. Compatibility option enabled; raw claim preserved.');
-            else insist(typeof resourceId === 'string' && resourceId.length, 'resource_link.id must be a non-empty string');
+        let l; let trace = []; const context = { launchPath: path };
+        try {
+          const input = await body(req);
+          const received = fields => entry('launch-request', { direction: 'received', method: 'POST', url: base + req.url, ...fields }, held());
+          if (input.id_token || input.state || input.error) {
+            context.version = '1.3';
+            // Only the header of the ID token is noted: its claims are unverified until the signature is checked.
+            let header; try { header = pick(jwtParts(input.id_token).header, ['alg', 'kid']); } catch { /* no readable ID token */ }
+            trace.push(received({ parameters: pick(input, CALLBACK_PARAMETERS), ...(header ? { idTokenHeader: header } : {}) }));
+            const pending = d.pending[input.state];
+            insist(pending && pending.expires > Date.now(), 'Unknown, expired or replayed state');
+            // Consume before the first await: concurrent duplicate callbacks cannot both validate.
+            delete d.pending[input.state]; store.save();
+            trace = [...(pending.trace ?? []), ...trace]; context.platformId = pending.platformId;
+            insist(!input.error, `Platform refused authentication: ${String(input.error).slice(0, 200)}`);
+            insist(new URL(pending.redirect ?? launchURL).pathname === path, 'Launch posted to a different URL than the login used');
+            const p = d.platforms.find(p => p.id === pending.platformId); insist(p, 'Platform removed');
+            const keyset = await traced(trace, 'keyset-download', p.jwksUrl, {}, p.origins, {}, r => { try { JSON.parse(r.body); return {}; } catch { return { error: 'Upstream returned invalid JSON' }; } });
+            const jwks = jsonBody(keyset);
+            const claims = jwtVerify(input.id_token, jwks, { issuer: p.issuer, audience: p.clientId });
+            insist(claims.nonce === pending.nonce, 'Nonce mismatch');
+            insist(!d.replays[`${p.id}:${claims.nonce}`], 'Replayed nonce');
+            insist(p.deploymentIds.includes(claims[LTI + 'deployment_id']), 'Deployment mismatch');
+            insist(claims[LTI + 'version'] === '1.3.0', 'Invalid LTI version');
+            insist(claims[LTI + 'target_link_uri'] === pending.target, 'Target link mismatch');
+            insist(claims.sub === undefined || (typeof claims.sub === 'string' && claims.sub.length > 0), 'Invalid subject');
+            insist(Array.isArray(claims[LTI + 'roles']) && claims[LTI + 'roles'].every(role => typeof role === 'string'), 'Missing or invalid roles');
+            const messageType = claims[LTI + 'message_type'];
+            context.messageType = messageType;
+            insist(['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'].includes(messageType), 'Unsupported message type');
+            const warnings = [];
+            if (messageType === 'LtiResourceLinkRequest') {
+              const resourceId = claims[LTI + 'resource_link']?.id;
+              if (allowNumericResourceLinkId && Number.isSafeInteger(resourceId)) warnings.push('Platform sent a numeric resource_link.id; LTI 1.3 requires a string. Compatibility option enabled; raw claim preserved.');
+              else insist(typeof resourceId === 'string' && resourceId.length, 'resource_link.id must be a non-empty string');
+            }
+            if (messageType === 'LtiSubmissionReviewRequest') { insist(typeof claims[LTI + 'for_user']?.user_id === 'string' && claims[LTI + 'for_user'].user_id.length && claims[AGS + 'endpoint']?.lineitem, 'Missing submission review user or line item'); webURL(claims[AGS + 'endpoint'].lineitem); }
+            if (messageType === 'LtiDeepLinkingRequest') { const settings = claims[DL + 'deep_linking_settings']; insist(settings && Array.isArray(settings.accept_types) && settings.deep_link_return_url, 'Missing Deep Linking settings'); webURL(settings.deep_link_return_url); }
+            d.replays[`${p.id}:${claims.nonce}`] = Date.now() + 10 * 60 * 1000;
+            l = store.addLaunch({ version: '1.3', platformId: p.id, messageType, launch: launchedAt(pending.target), claims, warnings, trace: trace.filter(step => step.type !== 'launch-request') });
+          } else {
+            insist(!(req.headers['content-type'] || '').startsWith('application/json'), 'LTI 1.1 and 2.0 launches require form encoding');
+            Object.assign(context, { version: { 'LTI-1p0': '1.1', 'LTI-2p0': '2.0' }[input.lti_version], messageType: input.lti_message_type });
+            trace.push(received({ parameters: pick(input, SIGNED_PARAMETERS) }));
+            const proxy = input.lti_version === 'LTI-2p0' ? launchRegistration(d.lti2, input.oauth_consumer_key) : undefined;
+            // LTI 2.0 launches are signed like 1.1 launches, with the tool proxy guid and shared secret.
+            const consumer = proxy ? { id: proxy.id, secret: proxy.sharedSecret } : d.consumers.find(c => c.key === input.oauth_consumer_key);
+            if (consumer) context[proxy ? 'registrationId' : 'consumerId'] = consumer.id;
+            insist(consumer, input.lti_version === 'LTI-2p0' ? 'Unknown tool proxy' : 'Unknown consumer');
+            const selection = !proxy && input.lti_message_type === SELECTION_REQUEST;
+            insist((selection || input.lti_message_type === 'basic-lti-launch-request') && (proxy ? input.lti_version === 'LTI-2p0' : input.lti_version === 'LTI-1p0'), 'Unsupported LTI 1.1 or 2.0 message');
+            insist((selection || input.resource_link_id) && input.oauth_nonce && input.oauth_signature_method === 'HMAC-SHA1' && (!input.oauth_version || input.oauth_version === '1.0'), 'Missing launch fields or unsupported signature');
+            insist(/^\d+$/.test(input.oauth_timestamp || '') && Math.abs(now() - Number(input.oauth_timestamp)) <= 300, 'OAuth timestamp outside allowed window');
+            const replay = `oauth:${consumer.id}:${input.oauth_nonce}`;
+            insist(!d.replays[replay], 'Replayed OAuth nonce');
+            insist(equal(input.oauth_signature, oauthSignature('POST', base + req.url, Object.entries(input), consumer.secret)), 'Invalid OAuth signature');
+            if (selection) checkSelectionRequest(input);
+            d.replays[replay] = Date.now() + 10 * 60 * 1000;
+            const { oauth_signature, ...claims } = input;
+            l = store.addLaunch({ ...(proxy ? { version: '2.0', registrationId: proxy.id } : { version: '1.1', consumerId: consumer.id }), messageType: input.lti_message_type, launch: launchedAt(base + req.url), claims });
           }
-          if (messageType === 'LtiSubmissionReviewRequest') { insist(typeof claims[LTI + 'for_user']?.user_id === 'string' && claims[LTI + 'for_user'].user_id.length && claims[AGS + 'endpoint']?.lineitem, 'Missing submission review user or line item'); webURL(claims[AGS + 'endpoint'].lineitem); }
-          if (messageType === 'LtiDeepLinkingRequest') { const settings = claims[DL + 'deep_linking_settings']; insist(settings && Array.isArray(settings.accept_types) && settings.deep_link_return_url, 'Missing Deep Linking settings'); webURL(settings.deep_link_return_url); }
-          d.replays[`${p.id}:${claims.nonce}`] = Date.now() + 10 * 60 * 1000;
-          l = store.addLaunch({ version: '1.3', platformId: p.id, messageType, launch: launchedAt(pending.target), claims, warnings });
-        } else {
-          insist(!(req.headers['content-type'] || '').startsWith('application/json'), 'LTI 1.1 and 2.0 launches require form encoding');
-          const proxy = input.lti_version === 'LTI-2p0' ? launchRegistration(d.lti2, input.oauth_consumer_key) : undefined;
-          // LTI 2.0 launches are signed like 1.1 launches, with the tool proxy guid and shared secret.
-          const consumer = proxy ? { id: proxy.id, secret: proxy.sharedSecret } : d.consumers.find(c => c.key === input.oauth_consumer_key);
-          insist(consumer, input.lti_version === 'LTI-2p0' ? 'Unknown tool proxy' : 'Unknown consumer');
-          const selection = !proxy && input.lti_message_type === SELECTION_REQUEST;
-          insist((selection || input.lti_message_type === 'basic-lti-launch-request') && (proxy ? input.lti_version === 'LTI-2p0' : input.lti_version === 'LTI-1p0'), 'Unsupported LTI 1.1 or 2.0 message');
-          insist((selection || input.resource_link_id) && input.oauth_nonce && input.oauth_signature_method === 'HMAC-SHA1' && (!input.oauth_version || input.oauth_version === '1.0'), 'Missing launch fields or unsupported signature');
-          insist(/^\d+$/.test(input.oauth_timestamp || '') && Math.abs(now() - Number(input.oauth_timestamp)) <= 300, 'OAuth timestamp outside allowed window');
-          const replay = `oauth:${consumer.id}:${input.oauth_nonce}`;
-          insist(!d.replays[replay], 'Replayed OAuth nonce');
-          insist(equal(input.oauth_signature, oauthSignature('POST', base + req.url, Object.entries(input), consumer.secret)), 'Invalid OAuth signature');
-          if (selection) checkSelectionRequest(input);
-          d.replays[replay] = Date.now() + 10 * 60 * 1000;
-          const { oauth_signature, ...claims } = input;
-          l = store.addLaunch({ ...(proxy ? { version: '2.0', registrationId: proxy.id } : { version: '1.1', consumerId: consumer.id }), messageType: input.lti_message_type, launch: launchedAt(base + req.url), claims });
-        }
-        res.writeHead(303, { Location: `/session/${l.id}` }); return res.end();
+          res.writeHead(303, { Location: `/session/${l.id}` }); return res.end();
+        } catch (err) { refuse('launch', err, context, trace); throw err; }
       }
       const sessionLabel = path.match(/^\/session\/([^/]+)\/label$/);
       if (sessionLabel && req.method === 'POST') {
