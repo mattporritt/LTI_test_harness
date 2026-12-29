@@ -272,7 +272,7 @@ export function createHarness(options = {}) {
     const details = { scope: scopes.join(' '), clientId: p.clientId, audience: p.tokenUrl, keyId: d.kid };
     const check = r => {
       try { const { scope } = tokenResponse(r); return scope === undefined ? {} : { grantedScope: scope }; }
-      catch (err) { return { error: err.message.startsWith('Upstream') ? 'Upstream returned invalid JSON' : err.message }; }
+      catch (err) { return { error: err.message }; }
     };
     return traced(l.trace ??= [], 'token-request', p.tokenUrl, init, p.origins, details, check).finally(() => store.save());
   }
@@ -646,7 +646,7 @@ export function createHarness(options = {}) {
           const params = { scope: 'openid', response_type: 'id_token', response_mode: 'form_post', prompt: 'none', client_id: p.clientId, redirect_uri: redirect, login_hint: input.login_hint, state, nonce };
           if (input.lti_message_hint) params.lti_message_hint = input.lti_message_hint;
           for (const [key, value] of Object.entries(params)) auth.searchParams.set(key, value);
-          trace.push(entry('authentication-request', { direction: 'sent', method: 'GET', url: p.authUrl, parameters: params }, held()));
+          trace.push(entry('authentication-request', { direction: 'sent', method: 'GET', url: p.authUrl, parameters: pick(params, Object.keys(params)) }, held()));
           d.pending[state] = { nonce, platformId: p.id, target, redirect, trace, expires: Date.now() + 5 * 60 * 1000 }; store.save();
           res.writeHead(302, { Location: auth.href }); return res.end();
         } catch (err) { refuse('login', err, context, trace); throw err; }

@@ -457,6 +457,8 @@ service not offered, bad signature) are recorded in the
 | Audience or deployment mismatch | Copy IDs from this tool's configuration details; clear unintended per-activity consumer credentials; the Moodle test generator's dummy `12345` key must not override a configured 1.3 client |
 | Certificate verification failure in the tool or host script | Mount the public platform CA and set `NODE_EXTRA_CA_CERTS` for the actual Node process; do not disable verification |
 | Deep-link return fails while fetching JWKS | Moodle must be able to download the tool's public keyset; check outbound port format and CA trust before changing signing keys |
+| A launch fails in the harness | Read the reason under **Refused launches** in `/admin`, or `GET /api/refused-launches` |
+| A token request fails | Open **Login, keyset and token requests** in the launch inspector for the URL, status, headers and error body; see [request trace](docs/api.md#request-trace) |
 | Token succeeds but AGS/NRPS returns 401 | Check whether Apache/PHP-FPM forwards Authorization; the tested environment correction is documented in [Moodle setup](docs/moodle.md#apache--php-fpm-authentication) |
 | Service was not advertised / missing scope / 403 | Enable AGS/NRPS/grade acceptance, verify enrolment and resource association, then start a fresh launch to receive new claims |
 | Grade updated the wrong column | Inspect the exact Line item URL; creating a line item changes the session default |
@@ -477,6 +479,7 @@ service not offered, bad signature) are recorded in the
 | LTI 2.0 registration | The harness acts as the LTI 2.0 tool provider for Moodle's *Manage external tool registrations*; fetches the consumer profile, posts a tool proxy with configurable services (e.g. unknown ones to reproduce MDL-90477), captures the platform's response; verifies LTI 2.0 launches signed with the proxy secret; Tool Settings client (system, context and link settings) for 2.0 proxies and 1.3 tools |
 | Platform mode | Harness as LTI 1.3 platform: resource link and Deep Linking launches to a tool, configurable claims, verified Deep Linking responses |
 | Run comparison | Named runs, JSON export of claims and service calls without credentials, comparison by scenario with URL maps and ignore rules |
+| Diagnostics | Login, authentication, keyset and token requests per launch, and refused launches with their reason, without credentials |
 | Manual / automation | Browser forms and bearer-authenticated JSON API; persisted claims and service transcripts |
 
 Real upstream-main browser tests passed registration, Deep Linking, learner
@@ -504,7 +507,8 @@ Platform mode was exercised against Moodle's tool side; see its
 
 Preserve `/data` across container replacements and Moodle upgrades. It contains
 keys, registrations and captures; one process/replica may use each volume. The
-latest 500 launches and 100 actions per launch are retained. Session URLs grant
+latest 500 launches, 100 actions and 50 token requests per launch, 100 refused launches
+and 50 keyset downloads are retained. Session URLs grant
 access to captured test data and actions; protect them and use synthetic users.
 Management routes require HTTP Basic `admin:HARNESS_TOKEN` or API bearer auth.
 Outbound requests use registered origins, with redirects rejected.
