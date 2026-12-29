@@ -47,8 +47,8 @@ supported (see [API](api.md#lti-20-tool-proxy-registration)); registration updat
 basic-tool milestone names 1.1 and 1.3, so existing characterisation tests and
 vendor regression tools remain necessary for the rest of the 2.0 migration guardrail.
 
-Manual and platform-initiated LTI dynamic registration of new clients are supported.
-Registration updates are excluded. Deep Linking
+Manual and platform-initiated LTI dynamic registration are supported, for new clients and
+for updates to an existing one. Deep Linking
 and LTI 1.1 content selection (Content-Item 1.0) return resource links, links, HTML
 fragments, images and files. Other content types can only be sent as raw items.
 Basic Outcomes is supported. `ContentItemUpdateRequest` and LTI 2.0 content selection are excluded. AGS line items can

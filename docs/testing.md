@@ -114,9 +114,9 @@ Browser steps (the registration URL is single use, so repeat step 1 for each att
    `POST /api/lti2/registrations` with `{"origins":["https://your-moodle"]}` (add
    `toolServices` to change what the tool proxy asks for). Copy the returned
    `registrationUrl`.
-2. In Moodle as administrator open *Site administration > Plugins > Activity modules >
-   External tool > Manage external tool registrations* and choose *Configure a new
-   external tool registration*.
+2. In Moodle as administrator open *Manage external tool registrations*
+   (`/mod/lti/toolproxies.php`, or `/ltix/toolproxies.php` with LTI in core) and choose
+   *Configure a new external tool registration*.
 3. Enter a name and the `registrationUrl`. **Select at least one capability (for example
    `basic-lti-launch-request`) and at least one service (the *Tool Proxy* service);
    Moodle's form requires both.** Save.
