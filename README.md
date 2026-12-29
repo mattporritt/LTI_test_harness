@@ -332,6 +332,24 @@ can use it. See [comparing runs](docs/compare.md).
 Two scripts save the service URLs before an upgrade and use them again after it,
 without a new launch. See the [upgrade test guide](docs/upgrade-test.md).
 
+## Optional: more than one launch URL
+
+To test tools whose activities have different URLs, add launch names under **Launch
+URLs** on the admin page, for example `reading, select`. The harness then also accepts
+`TOOL_ORIGIN/lti/launch/reading` and `TOOL_ORIGIN/lti/launch/select`. Any launch URL
+may have a query string.
+
+1. Add each new URL to **Redirection URI(s)** in the Moodle tool. A tool made by
+   dynamic registration can be updated with a new registration link instead.
+2. To use a separate content selection URL, set it as **Content Selection URL** in
+   Moodle. Choose the name in the harness too, so that registration gives it.
+3. Give each activity its URL. If the activity form has a **Tool URL** field,
+   type it there. Moodle 6.0 development builds have no such field for a
+   preconfigured tool, so use **Select content**. In the harness, open **Return
+   items with your own values**, put a launch URL in **URL** and return the item.
+
+The launch inspector shows the URL used. See [launch URLs](docs/api.md#launch-urls).
+
 ## Optional: LTI 1.1 content selection
 
 1. Register a consumer in `/admin` as below. Put Moodle's origin in **Trusted outcome

@@ -39,7 +39,8 @@ and platform endpoints are saved automatically. Manual setup remains below.
 2. In Moodle's site external-tool management, add a manually configured LTI 1.3 tool.
    Set tool URL and content-selection URL to `PUBLIC_URL/lti/launch`, initiate-login
    URL to `PUBLIC_URL/lti/login`, redirect URI to `PUBLIC_URL/lti/launch`, and public
-   keyset URL to `PUBLIC_URL/.well-known/jwks.json`.
+   keyset URL to `PUBLIC_URL/.well-known/jwks.json`. If you added
+   [launch URLs](api.md#launch-urls), add each one as a redirect URI on its own line.
 3. Enable Deep Linking/content selection, grade service access and membership access
    as required by your test. Enable the configured tool for course use.
 4. Save, then copy Moodle's platform issuer, client ID, deployment ID, authentication

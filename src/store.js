@@ -15,6 +15,7 @@ export class Store {
       this.save();
     }
     this.data.lti2 ??= []; // Added after the first release; older state files default it in.
+    this.data.launchPaths ??= { names: [], contentSelection: null };
     if (this.data.version !== 1) throw new Error('Unsupported data schema');
   }
   save() {

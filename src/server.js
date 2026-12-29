@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { Store } from './store.js';
 import { dynamicRegistration } from './registration.js';
 import { platformMode } from './platform.js';
+import { updateLaunchPaths, launchURLs, contentSelectionURL, isLaunchPath, redirectFor, launchedAt } from './launch-paths.js';
 import { lti2Registration, redactRegistration, launchRegistration, settingsUrl, parseSettings, DEFAULT_TOOL_SERVICES, SETTINGS_SCOPE, SETTINGS_TYPE, SETTINGS_SIMPLE_TYPE } from './lti2.js';
 import { membersRequest } from './members.js';
 import { redactResponse, redactor } from './redact.js';
@@ -155,7 +156,7 @@ export function createHarness(options = {}) {
     return c;
   }
   const platformSide = platformMode({ base, data: d, save: () => store.save(), requestJSON, authorize, checkOrigin, body, page, json, pretty });
-  const dynamic = dynamicRegistration({ base, request, platformFields, platforms: d.platforms, save: () => store.save() });
+  const dynamic = dynamicRegistration({ base, request, platformFields, platforms: d.platforms, launchPaths: () => d.launchPaths, save: () => store.save() });
   const lti2 = lti2Registration({ base, request, registrations: d.lti2, replays: d.replays, save: () => store.save() });
   function setRun(input) {
     insist(Object.hasOwn(input, 'run'), 'Send run');
@@ -188,13 +189,20 @@ export function createHarness(options = {}) {
     <section><h2>Compare two runs</h2><form method="post" action="/admin/runs/compare">${choose('reference', 'Reference')}${choose('candidate', 'Candidate')}<label>URL maps for the candidate (FROM=TO, one per line)<textarea name="map"></textarea></label><label>Ignore paths (regular expressions, one per line)<textarea name="ignore"></textarea></label><label><input type="checkbox" name="strictIds" value="true"> Compare ids exactly</label><button>Compare runs</button></form></section>`;
   }
   function registration() {
-    return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, lti2_registrations: `${base}/api/lti2/registrations`, initiate_login_uri: `${base}/lti/login`, redirect_uris: [launchURL], jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: launchURL, messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.1 content selection (Content-Item 1.0)', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
+    return { name: 'LTI test harness', dynamic_registration_links: `${base}/api/registration-links`, lti2_registrations: `${base}/api/lti2/registrations`, initiate_login_uri: `${base}/lti/login`, redirect_uris: launchURLs(base, d.launchPaths), jwks_uri: `${base}/.well-known/jwks.json`, target_link_uri: launchURL, deep_linking_uri: contentSelectionURL(base, d.launchPaths), messages: ['LtiResourceLinkRequest', 'LtiDeepLinkingRequest', 'LtiSubmissionReviewRequest'], api: `${base}/api`, supported: ['LTI 1.1 basic launch and Basic Outcomes', 'LTI 1.1 content selection (Content-Item 1.0)', 'LTI 1.3', 'Deep Linking 2.0', 'AGS 2.0', 'NRPS 2.0', 'Submission Review 1.0'] };
   }
+  function setLaunchPaths(input) {
+    d.launchPaths = updateLaunchPaths(d.launchPaths, input); store.save();
+    return launchPathsView();
+  }
+  const launchPathsView = () => ({ ...d.launchPaths, launchUrls: launchURLs(base, d.launchPaths), contentSelectionUrl: contentSelectionURL(base, d.launchPaths) });
+  const launchPathsSection = () => `<section><h2>Launch URLs</h2><p>Launches are accepted at these URLs, with any query string. Add them to the tool's redirection URIs in the platform.</p><ul>${launchURLs(base, d.launchPaths).map(url => `<li><code>${e(url)}</code></li>`).join('')}</ul><form method="post" action="/admin/launch-paths">${input('names', 'Launch names (comma separated; each adds /lti/launch/{name})', d.launchPaths.names.join(', '))}${input('contentSelection', 'Content selection name (blank uses /lti/launch)', d.launchPaths.contentSelection ?? '')}<button>Save launch URLs</button></form></section>`;
   const input = (name, label, value, type = 'text') => `<label>${e(label)}<input name="${e(name)}" type="${e(type)}" value="${e(value)}"></label>`;
   const editPlatformForm = p => `<details><summary>Edit platform ${e(p.name)} (${e(p.clientId)})</summary><p>Issuer ${e(p.issuer)} and client ID cannot be changed. Stored launches keep their service URLs, so keep those origins trusted.</p><form method="post" action="/admin/platforms/${e(p.id)}">${field('name', 'Display name', p.name)}${field('authUrl', 'Authentication URL', p.authUrl, 'url')}${field('tokenUrl', 'Access token URL', p.tokenUrl, 'url')}${field('jwksUrl', 'Public keyset URL', p.jwksUrl, 'url')}${input('deploymentIds', 'Deployment IDs (comma separated)', p.deploymentIds.join(', '))}${input('serviceOrigins', 'Trusted service origins (comma separated; issuer and URL origins are always trusted)', p.origins.join(', '))}<button>Save platform</button></form></details>`;
   const editConsumerForm = c => `<details><summary>Edit consumer ${e(c.name)} (${e(c.key)})</summary><p>The consumer key cannot be changed.</p><form method="post" action="/admin/consumers/${e(c.id)}">${field('name', 'Consumer display name', c.name)}${input('secret', 'New shared secret (blank keeps the current one)', '', 'password')}${input('serviceOrigins', 'Trusted outcome service origins (comma separated)', c.origins.join(', '))}<button>Save consumer</button></form></details>`;
   function adminPage(res) {
     page(res, 'Tool administration', `<p>Register a platform, then copy these tool endpoints into its external-tool configuration. Use this service only with test accounts.</p><section><h2>Tool endpoints</h2>${pretty(registration())}</section>
+    ${launchPathsSection()}
     <section><h2>Dynamic registration</h2><p>Create a one-use link, paste it into Moodle’s Add LTI Advantage field, then confirm registration. Links expire after 10 minutes.</p><form method="post" action="/admin/registration-links">${field('origins','Trusted platform origins (comma separated)','','text')}${field('name','Tool name','LTI test harness')}<button>Create registration link</button></form></section>
     <section><h2>Register an LTI 1.3 platform</h2><form method="post" action="/admin/platforms">${field('name','Display name')}${field('issuer','Issuer (exact platform value)', '', 'url')}${field('clientId','Client ID')}${field('deploymentIds','Deployment IDs (comma separated)')}${field('authUrl','Authentication URL', '', 'url')}${field('tokenUrl','Access token URL', '', 'url')}${field('jwksUrl','Public keyset URL', '', 'url')}<label>Additional trusted service origins (comma separated)<input name="serviceOrigins" placeholder="https://services.example.org"></label><button>Register platform</button></form></section>
     <section><h2>Register an LTI 1.1 consumer</h2><form method="post" action="/admin/consumers">${field('name','Consumer display name')}${field('key','Consumer key')}${field('secret','Shared secret', '', 'password')}<label>Trusted outcome service origins (comma separated)<input name="serviceOrigins" placeholder="https://lms.example.org"></label><button>Register consumer</button></form></section>
@@ -202,7 +210,7 @@ export function createHarness(options = {}) {
     <section><h2>Registrations</h2>${pretty(d.platforms)}${d.platforms.filter(p => !p.deploymentIds.length).map(p => `<form method="post" action="/admin/platforms/${e(p.id)}/deployments"><p>Deployment required for ${e(p.name)} (${e(p.clientId)})</p>${field('deploymentIds','Deployment IDs (comma separated)')}<button>Save deployment IDs</button></form>`).join('')}${pretty(d.consumers.map(({ secret, ...p }) => p))}${d.platforms.map(editPlatformForm).join('')}${d.consumers.map(editConsumerForm).join('')}</section>
     ${platformSide.adminSection()}
     ${runsSection()}
-    <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}${l.run ? ` · ${e(l.run)} / ${e(scenarioOf(l) || 'no scenario')}` : ''}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>`);
+    <section><h2>Recorded launches</h2><ul>${[...d.launches].reverse().map(l => `<li><a href="/session/${e(l.id)}">${e(l.createdAt)} · ${e(l.version)} · ${e(l.messageType)}${l.launch?.name ? ` · ${e(l.launch.name)}` : ''}${l.launch?.query ? ` · ?${e(l.launch.query)}` : ''}${l.run ? ` · ${e(l.run)} / ${e(scenarioOf(l) || 'no scenario')}` : ''}</a></li>`).join('') || '<li>No launches yet</li>'}</ul></section>`);
   }
   function sessionPage(res, l, result = '') {
     const actionForm = (action, fields, label) => `<form method="post" action="/session/${e(l.id)}/actions"><input type="hidden" name="action" value="${e(action)}">${fields}<button>${e(label)}</button></form>`;
@@ -222,7 +230,7 @@ export function createHarness(options = {}) {
       if (l.version === '1.1') controls += `<section><h2>Memberships</h2>${actionForm('members', membersFields, 'Read roster')}<p>Signed with the consumer secret. The URL comes from the launch (custom_context_memberships_url, custom_link_memberships_url) unless overridden.</p></section>`;
       if (l.version === '1.1') controls += `<section><h2>Basic Outcomes</h2>${actionForm('outcome', field('scoreGiven','Score (0–100)', '80', 'number'), 'Send outcome grade')}</section><section><h2>Service message</h2><p>Sends a signed POX message of any type, for example to reach a platform message-handler plugin, and reports whether the response is clean.</p>${actionForm('pox-message', field('messageType', 'Message type (XML element name)', 'fixture_message'), 'Send service message')}</section>`;
     }
-    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<section><h2>Run and scenario</h2><p>Scenario used for comparison: <strong>${e(scenarioOf(l) || 'none')}</strong></p><form method="post" action="/session/${e(l.id)}/label"><label>Run<input name="run" value="${e(l.run || '')}"></label><label>Scenario (blank uses the custom parameter harness_scenario)<input name="scenario" value="${e(l.scenario || '')}"></label><button>Save labels</button></form></section><details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
+    page(res, 'Launch inspector', `<p>Protocol ${e(l.version)} · ${e(l.messageType)}</p>${l.launch ? `<p>Launch URL: <code>${e(l.launch.url)}</code></p>` : ''}${l.warnings?.length ? `<section role="alert"><h2>Protocol warnings</h2>${pretty(l.warnings)}</section>` : ''}${result ? `<section role="status"><h2>Action result</h2>${result}</section>` : ''}${controls}<section><h2>Run and scenario</h2><p>Scenario used for comparison: <strong>${e(scenarioOf(l) || 'none')}</strong></p><form method="post" action="/session/${e(l.id)}/label"><label>Run<input name="run" value="${e(l.run || '')}"></label><label>Scenario (blank uses the custom parameter harness_scenario)<input name="scenario" value="${e(l.scenario || '')}"></label><button>Save labels</button></form></section><details open><summary>Verified launch claims</summary>${pretty(l.claims)}</details><details><summary>Action history</summary>${pretty(l.actions)}</details><p class="muted">Session links grant access to this test launch. They expire when records are deleted or evicted by retention limits.</p>`);
   }
   function tokenRequest(p, scopes) {
     const assertion = jwtSign({ iss: p.clientId, sub: p.clientId, aud: p.tokenUrl, iat: now(), exp: now() + 60, jti: randomUUID() }, d.privateKey, d.kid);
@@ -491,6 +499,9 @@ export function createHarness(options = {}) {
       if (path.startsWith('/api') || path.startsWith('/admin')) {
         authorize(req, res); if (req.method !== 'GET') checkOrigin(req);
         if (req.method === 'GET' && path === '/admin') return adminPage(res);
+        if (req.method === 'GET' && path === '/api/launch-paths') return json(res, 200, launchPathsView());
+        if (req.method === 'PUT' && path === '/api/launch-paths') return json(res, 200, setLaunchPaths(await body(req)));
+        if (req.method === 'POST' && path === '/admin/launch-paths') { setLaunchPaths(await body(req)); res.writeHead(303, { Location: '/admin' }); return res.end(); }
         if (req.method === 'GET' && path === '/api/run') return json(res, 200, { run: d.run ?? null });
         if (req.method === 'PUT' && path === '/api/run') return json(res, 200, setRun(await body(req)));
         if (req.method === 'POST' && path === '/admin/run') { setRun(await body(req)); res.writeHead(303, { Location: '/admin' }); return res.end(); }
@@ -579,18 +590,18 @@ export function createHarness(options = {}) {
         insist(candidates.length === 1, 'Unknown or ambiguous issuer/client; register the platform first');
         const p = candidates[0]; insist(typeof input.login_hint === 'string' && input.login_hint.length, 'Missing login_hint');
         const target = input.target_link_uri || launchURL;
-        insist(target === launchURL, 'Unregistered target_link_uri');
+        const redirect = redirectFor(target, base, d.launchPaths);
         const state = randomUUID(); const nonce = randomUUID();
         store.save(); // Expire abandoned logins before applying the pending-request cap.
         insist(Object.keys(d.pending).length < 2000, 'Too many pending logins', 429);
-        d.pending[state] = { nonce, platformId: p.id, target, expires: Date.now() + 5 * 60 * 1000 }; store.save();
+        d.pending[state] = { nonce, platformId: p.id, target, redirect, expires: Date.now() + 5 * 60 * 1000 }; store.save();
         const auth = new URL(p.authUrl);
-        const params = { scope: 'openid', response_type: 'id_token', response_mode: 'form_post', prompt: 'none', client_id: p.clientId, redirect_uri: launchURL, login_hint: input.login_hint, state, nonce };
+        const params = { scope: 'openid', response_type: 'id_token', response_mode: 'form_post', prompt: 'none', client_id: p.clientId, redirect_uri: redirect, login_hint: input.login_hint, state, nonce };
         if (input.lti_message_hint) params.lti_message_hint = input.lti_message_hint;
         for (const [key, value] of Object.entries(params)) auth.searchParams.set(key, value);
         res.writeHead(302, { Location: auth.href }); return res.end();
       }
-      if (path === '/lti/launch' && req.method === 'POST') {
+      if (isLaunchPath(path, d.launchPaths) && req.method === 'POST') {
         const input = await body(req); let l;
         if (input.id_token || input.state || input.error) {
           const pending = d.pending[input.state];
@@ -598,6 +609,7 @@ export function createHarness(options = {}) {
           // Consume before the first await: concurrent duplicate callbacks cannot both validate.
           delete d.pending[input.state]; store.save();
           insist(!input.error, `Platform refused authentication: ${String(input.error).slice(0, 200)}`);
+          insist(new URL(pending.redirect ?? launchURL).pathname === path, 'Launch posted to a different URL than the login used');
           const p = d.platforms.find(p => p.id === pending.platformId); insist(p, 'Platform removed');
           const jwks = await requestJSON(p.jwksUrl, {}, p.origins);
           const claims = jwtVerify(input.id_token, jwks, { issuer: p.issuer, audience: p.clientId });
@@ -619,7 +631,7 @@ export function createHarness(options = {}) {
           if (messageType === 'LtiSubmissionReviewRequest') { insist(typeof claims[LTI + 'for_user']?.user_id === 'string' && claims[LTI + 'for_user'].user_id.length && claims[AGS + 'endpoint']?.lineitem, 'Missing submission review user or line item'); webURL(claims[AGS + 'endpoint'].lineitem); }
           if (messageType === 'LtiDeepLinkingRequest') { const settings = claims[DL + 'deep_linking_settings']; insist(settings && Array.isArray(settings.accept_types) && settings.deep_link_return_url, 'Missing Deep Linking settings'); webURL(settings.deep_link_return_url); }
           d.replays[`${p.id}:${claims.nonce}`] = Date.now() + 10 * 60 * 1000;
-          l = store.addLaunch({ version: '1.3', platformId: p.id, messageType, claims, warnings });
+          l = store.addLaunch({ version: '1.3', platformId: p.id, messageType, launch: launchedAt(pending.target), claims, warnings });
         } else {
           insist(!(req.headers['content-type'] || '').startsWith('application/json'), 'LTI 1.1 and 2.0 launches require form encoding');
           const proxy = input.lti_version === 'LTI-2p0' ? launchRegistration(d.lti2, input.oauth_consumer_key) : undefined;
@@ -636,7 +648,7 @@ export function createHarness(options = {}) {
           if (selection) checkSelectionRequest(input);
           d.replays[replay] = Date.now() + 10 * 60 * 1000;
           const { oauth_signature, ...claims } = input;
-          l = store.addLaunch(proxy ? { version: '2.0', registrationId: proxy.id, messageType: input.lti_message_type, claims } : { version: '1.1', consumerId: consumer.id, messageType: input.lti_message_type, claims });
+          l = store.addLaunch({ ...(proxy ? { version: '2.0', registrationId: proxy.id } : { version: '1.1', consumerId: consumer.id }), messageType: input.lti_message_type, launch: launchedAt(base + req.url), claims });
         }
         res.writeHead(303, { Location: `/session/${l.id}` }); return res.end();
       }
